@@ -1,5 +1,5 @@
 /* 우리 가족 스도쿠 — Service Worker (offline app shell) */
-const CACHE_NAME = "family-sudoku-shell-v2";
+const CACHE_NAME = "family-sudoku-shell-v3";
 const CACHE_PREFIX = "family-sudoku-";
 const SHELL_FILES = [
   "./",

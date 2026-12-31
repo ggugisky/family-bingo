@@ -943,6 +943,27 @@ body {
   .notice-warn-text { color: #FFD97D; }
 }
 
+/* 인앱 브라우저(카톡·네이버 등) 안내 배너 */
+.webview-hint {
+  background: var(--amber-soft);
+  border: 2px solid var(--amber);
+  color: #6B4500;
+  border-radius: 14px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.webview-hint strong { font-weight: 800; }
+
+@media (prefers-color-scheme: dark) {
+  .webview-hint { color: #FFD97D; }
+}
+
 .chip-sm {
   min-height: 38px;
   padding: 0 11px;

@@ -470,12 +470,14 @@
 
   function showToast(msg) {
     if (!toastEl) return;
-    toastEl.textContent = String(msg || "");
+    const text = String(msg || "");
+    toastEl.textContent = text;
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
+    // 긴 안내문은 읽을 시간을 더 준다.
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("show");
-    }, 2400);
+    }, text.length > 40 ? 6000 : 2400);
   }
 
   function noteNetIssue() {
@@ -483,6 +485,153 @@
     if (now - state.lastNetToast < 8000) return;
     state.lastNetToast = now;
     showToast("연결이 잠시 불안정해요. 자동으로 다시 연결할게요.");
+  }
+
+  // ---------------------------------------------------------------- P2P 연결 안정화 (PeerJS 1.5.4)
+  // 폰이 다른 앱(카톡·문자)으로 전환되면 시그널링 WebSocket(0.peerjs.com)이 끊겨 방 ID가 사라진다.
+  // → 호스트: 화면 잠금 방지(Wake Lock) + 복귀 즉시 reconnect + 5초 건강 확인
+  // → 참가자: peer-unavailable이면 2초 간격으로 최대 4번까지 다시 시도
+  const PEER_PING_INTERVAL_MS = 5000;
+  const HOST_KEEPALIVE_MS = 5000;
+  const GUEST_JOIN_MAX_ATTEMPTS = 4;
+  const GUEST_JOIN_RETRY_DELAY_MS = 2000;
+  const GUEST_ATTEMPT_TIMEOUT_MS = 12000;
+  const IN_APP_UA_RE = /KAKAOTALK|NAVER|FBAN|FBAV|Instagram|Line|wv/i;
+
+  let hostHealthTimer = null;
+  let hostWakeLock = null;
+
+  // PeerJS 1.5.4 기본 설정(구글 STUN + PeerJS TURN)은 그대로 살리고,
+  // 신뢰할 수 있는 STUN(Google·Cloudflare)을 앞에 보강한다. pingInterval은 1.5.4에서 지원 확인됨.
+  function buildPeerOptions() {
+    const iceServers = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" },
+    ];
+    let defaults = [];
+    try {
+      const dc = window.peerjs && window.peerjs.util && window.peerjs.util.defaultConfig;
+      if (dc && Array.isArray(dc.iceServers)) defaults = dc.iceServers;
+    } catch (e) {}
+    if (!defaults.length) {
+      defaults = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" },
+      ];
+    }
+    defaults.forEach(function (srv) {
+      if (!srv) return;
+      const urls = srv.urls || srv.url || "";
+      const list = Array.isArray(urls) ? urls : [urls];
+      const already = list.every(function (u) {
+        return iceServers.some(function (x) {
+          const xu = Array.isArray(x.urls) ? x.urls : [x.urls];
+          return xu.indexOf(u) >= 0;
+        });
+      });
+      if (!already) iceServers.push(srv);
+    });
+    return {
+      debug: 0,
+      pingInterval: PEER_PING_INTERVAL_MS,
+      config: { iceServers: iceServers, sdpSemantics: "unified-plan" },
+    };
+  }
+
+  function isInAppBrowser() {
+    try {
+      return IN_APP_UA_RE.test(navigator.userAgent || "");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function inAppBrowserHint() {
+    if (!isInAppBrowser()) return null;
+    return el("div", {
+      class: "webview-hint",
+      attrs: { role: "note" },
+      text: "💡 카카오톡·인앱 브라우저에서는 연결이 끊기기 쉬워요. 외부 브라우저(Chrome/Safari)로 열면 연결이 훨씬 잘 돼요.",
+    });
+  }
+
+  function requestHostWakeLock() {
+    try {
+      if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+      if (document.visibilityState !== "visible") return;
+      if (hostWakeLock && !hostWakeLock.released) return;
+      navigator.wakeLock.request("screen").then(function (lock) {
+        hostWakeLock = lock;
+        try {
+          lock.addEventListener("release", function () {
+            if (hostWakeLock === lock) hostWakeLock = null;
+          });
+        } catch (e) {}
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function releaseHostWakeLock() {
+    const lock = hostWakeLock;
+    hostWakeLock = null;
+    try {
+      if (lock && !lock.released) lock.release();
+    } catch (e) {}
+  }
+
+  function stopHostHealthCheck() {
+    if (hostHealthTimer) {
+      clearInterval(hostHealthTimer);
+      hostHealthTimer = null;
+    }
+  }
+
+  function startHostHealthCheck(net) {
+    stopHostHealthCheck();
+    hostHealthTimer = setInterval(function () {
+      if (state.net !== net || net.role !== "host") {
+        stopHostHealthCheck();
+        return;
+      }
+      reconnectHostPeerNow(net);
+    }, HOST_KEEPALIVE_MS);
+  }
+
+  // 끊긴 시그널링 소켓을 즉시 되살린다. (PeerJS reconnect()는 disconnected일 때만 허용)
+  function reconnectHostPeerNow(net) {
+    if (!net || state.net !== net || net.role !== "host") return false;
+    const peer = net.peer;
+    if (!peer || peer.destroyed || !peer.disconnected) return false;
+    if (net.reconnectTimer) {
+      clearTimeout(net.reconnectTimer);
+      net.reconnectTimer = null;
+    }
+    try {
+      peer.reconnect();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function scheduleHostReconnect(net, delayMs) {
+    if (!net || state.net !== net || net.role !== "host") return;
+    const peer = net.peer;
+    if (!peer || peer.destroyed || !peer.disconnected) return;
+    if (net.reconnectTimer) return;
+    net.reconnectTimer = setTimeout(function () {
+      net.reconnectTimer = null;
+      reconnectHostPeerNow(net);
+    }, delayMs);
+  }
+
+  // 폰이 다른 앱에서 돌아오면 즉시 시그널링을 되살리고 화면 잠금을 막는다.
+  function resumeHostSignaling() {
+    const net = state.net;
+    if (!net || net.role !== "host") return;
+    reconnectHostPeerNow(net);
+    requestHostWakeLock();
   }
 
   function saveProfile() {
@@ -756,7 +905,7 @@
 
     let peer;
     try {
-      peer = new window.Peer(PEER_PREFIX + code, { debug: 0 });
+      peer = new window.Peer(PEER_PREFIX + code, buildPeerOptions());
     } catch (e) {
       cleanupNet();
       state.view = "lobby";
@@ -776,30 +925,36 @@
     }, 15000);
 
     peer.on("open", function () {
-      if (settled) {
+      // 다른 방으로 바뀌었거나, 시간 초과로 버린 peer의 늦은 open이면 정리
+      if (state.net !== net || (net.peer && net.peer !== peer) || (settled && net.peer !== peer)) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(openTimer);
+        }
         try {
           peer.destroy();
         } catch (e) {}
+        return;
+      }
+      if (settled) {
+        // peer.reconnect()로 시그널링이 되살아나 다시 open이 온 경우 — 방은 그대로 유지한다.
         return;
       }
       settled = true;
       clearTimeout(openTimer);
-      if (state.net !== net) {
-        try {
-          peer.destroy();
-        } catch (e) {}
-        return;
-      }
       net.peer = peer;
       net.code = code;
       net.status = "connected";
       net.attempts = 0;
+      net.reconnectTimer = null;
       host = newHostRoom(code, state.settings);
       host.rev += 1;
       state.room = null;
       state.view = "room";
       state.selected = -1;
       wireHostPeer(peer);
+      startHostHealthCheck(net);
+      requestHostWakeLock();
       rememberRoom({ code: code, mode: host.mode, size: host.size });
       hostPublishFull();
       render();
@@ -837,14 +992,12 @@
 
     peer.on("disconnected", function () {
       if (peer.destroyed || state.net !== net) return;
-      setTimeout(function () {
-        try {
-          if (state.net === net && !peer.destroyed && peer.disconnected) peer.reconnect();
-        } catch (e) {}
-      }, 1500);
+      scheduleHostReconnect(net, 1500);
     });
   }
 
+  // 호스트 peer의 'connection' 처리만 담당한다.
+  // 'disconnected'/'error'는 tryNextHostPeer에서 peer당 딱 한 번만 등록한다(중복 등록 금지).
   function wireHostPeer(peer) {
     peer.on("connection", function (conn) {
       if (!host) {
@@ -1216,6 +1369,12 @@
     const oldNet = state.net && state.net.role === "host" ? state.net : null;
     host = null;
     stopTick();
+    stopHostHealthCheck();
+    releaseHostWakeLock();
+    if (oldNet && oldNet.reconnectTimer) {
+      clearTimeout(oldNet.reconnectTimer);
+      oldNet.reconnectTimer = null;
+    }
     if (oldNet && state.net === oldNet) state.net = null;
     if (oldHost) {
       if (notifyMsg) {
@@ -1245,8 +1404,24 @@
     const net = state.net;
     state.net = null;
     stopHeartbeat();
+    if (net && net.role === "host") {
+      stopHostHealthCheck();
+      releaseHostWakeLock();
+    }
     if (!net) return;
     net.leaving = true;
+    if (net.retryTimer) {
+      clearTimeout(net.retryTimer);
+      net.retryTimer = null;
+    }
+    if (net.attemptTimer) {
+      clearTimeout(net.attemptTimer);
+      net.attemptTimer = null;
+    }
+    if (net.reconnectTimer) {
+      clearTimeout(net.reconnectTimer);
+      net.reconnectTimer = null;
+    }
     try {
       if (net.conn) net.conn.close();
     } catch (e) {}
@@ -1349,6 +1524,10 @@
       you: "",
       lastPongAt: Date.now(),
       joining: true,
+      attempt: 1, // 현재 입장 시도 번호(첫 시도 = 1)
+      maxAttempts: GUEST_JOIN_MAX_ATTEMPTS,
+      retryTimer: null,
+      attemptTimer: null,
     };
     state.net = net;
     state.view = "connecting";
@@ -1357,32 +1536,103 @@
 
     let peer;
     try {
-      peer = new window.Peer(undefined, { debug: 0 });
+      peer = new window.Peer(undefined, buildPeerOptions());
     } catch (e) {
       guestJoinFailed(net, "연결을 시작하지 못했어요. 인터넷 연결을 확인해 주세요.");
       return;
     }
     net.peer = peer;
 
-    const joinTimer = setTimeout(function () {
-      if (state.net === net && !net.joined) {
-        guestJoinFailed(net, "방 " + clean + "을 찾지 못했어요. 코드를 확인하거나 호스트가 방을 열었는지 봐 주세요.");
-      }
-    }, 18000);
-    net.joinTimer = joinTimer;
+    let joinedDone = false;
+    let finalFailed = false;
+    let currentConn = null;
 
-    peer.on("open", function () {
-      if (state.net !== net) return;
+    const clearAttemptTimer = function () {
+      if (net.attemptTimer) {
+        clearTimeout(net.attemptTimer);
+        net.attemptTimer = null;
+      }
+    };
+    const clearRetryTimer = function () {
+      if (net.retryTimer) {
+        clearTimeout(net.retryTimer);
+        net.retryTimer = null;
+      }
+    };
+
+    // 최종 실패(재시도 모두 소진 등): 연결을 정리하고 로비로 돌려보낸다.
+    const failJoin = function (message) {
+      if (finalFailed || joinedDone) return;
+      finalFailed = true;
+      clearAttemptTimer();
+      clearRetryTimer();
+      if (state.net !== net) {
+        try {
+          if (!peer.destroyed) peer.destroy();
+        } catch (e) {}
+        return;
+      }
+      guestJoinFailed(net, message);
+    };
+
+    const dropAttemptConn = function () {
+      const c = currentConn;
+      currentConn = null;
+      if (net.conn === c) net.conn = null;
+      if (c) {
+        try {
+          c.close();
+        } catch (e) {}
+      }
+    };
+
+    // 한 번의 입장 시도가 실패(peer-unavailable/무응답)했을 때:
+    // 2초 뒤 같은 peer로 다시 호스트에게 연결을 시도한다. 최대 4번(첫 시도 포함).
+    const retryOrFail = function () {
+      if (finalFailed || joinedDone || state.net !== net || net.joined) return;
+      clearAttemptTimer();
+      dropAttemptConn();
+      if (net.attempt >= GUEST_JOIN_MAX_ATTEMPTS) {
+        failJoin(
+          "그 코드의 방을 찾지 못했어요. ① 호스트가 지금 스도쿠 화면을 켜 두고 있는지, ② 카카오톡/인앱 브라우저 대신 Chrome·Safari로 열었는지 확인해 주세요."
+        );
+        return;
+      }
+      net.attempt += 1;
+      state.connectingMsg =
+        "방을 찾는 중이에요… (" + net.attempt + "/" + GUEST_JOIN_MAX_ATTEMPTS + ") · 호스트 화면을 열어 주세요";
+      render();
+      clearRetryTimer();
+      net.retryTimer = setTimeout(function () {
+        net.retryTimer = null;
+        if (finalFailed || joinedDone || state.net !== net || net.joined) return;
+        openAttempt();
+      }, GUEST_JOIN_RETRY_DELAY_MS);
+    };
+
+    // 현재 peer로 호스트 ID에 새 데이터 연결을 연다. (peer가 open 상태일 때 호출)
+    const openAttempt = function () {
+      if (finalFailed || joinedDone || state.net !== net || net.joined) return;
+      if (!peer || peer.destroyed) return;
       let conn;
       try {
         conn = peer.connect(PEER_PREFIX + clean, { reliable: true });
       } catch (e) {
-        guestJoinFailed(net, "방에 연결하지 못했어요.");
+        retryOrFail();
         return;
       }
+      currentConn = conn;
       net.conn = conn;
+      clearAttemptTimer();
+      net.attemptTimer = setTimeout(function () {
+        net.attemptTimer = null;
+        if (finalFailed || joinedDone || state.net !== net || net.joined) return;
+        if (currentConn !== conn) return;
+        retryOrFail();
+      }, GUEST_ATTEMPT_TIMEOUT_MS);
+
       conn.on("open", function () {
-        if (state.net !== net) return;
+        if (currentConn !== conn || state.net !== net) return;
         try {
           conn.send({
             t: "hello",
@@ -1394,27 +1644,52 @@
         } catch (e) {}
       });
       conn.on("data", function (msg) {
+        if (currentConn !== conn || state.net !== net) return;
+        clearAttemptTimer();
         onGuestData(net, msg);
+        if (net.joined) {
+          joinedDone = true;
+          clearRetryTimer();
+        }
       });
       conn.on("close", function () {
+        if (currentConn !== conn) return;
         onGuestConnClosed(net);
       });
       conn.on("error", function () {
-        onGuestConnClosed(net);
+        if (currentConn !== conn) return;
+        // 입장 전 연결 오류는 peer의 peer-unavailable 오류로 재시도한다.
+        if (net.joined) onGuestConnClosed(net);
       });
+    };
+
+    peer.on("open", function () {
+      if (state.net !== net || finalFailed || joinedDone || net.joined) {
+        if (state.net !== net) {
+          try {
+            peer.destroy();
+          } catch (e) {}
+        }
+        return;
+      }
+      // 재연결 후 다시 open이 와도 이미 시도 중이면 중복 연결하지 않는다.
+      if (currentConn || net.retryTimer) return;
+      openAttempt();
     });
 
     peer.on("error", function (err) {
       const type = err && err.type ? err.type : "unknown";
       if (state.net !== net) return;
-      if (!net.joined) {
+      if (!net.joined && !joinedDone && !finalFailed) {
         if (type === "peer-unavailable") {
-          clearTimeout(joinTimer);
-          guestJoinFailed(net, "방 " + clean + "을 찾지 못했어요. 4자리 코드를 다시 확인해 주세요.");
+          retryOrFail();
+          return;
         }
         if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
           noteNetIssue();
+          return;
         }
+        console.warn("[sudoku] guest peer error (pre-join)", err);
         return;
       }
       if (type === "peer-unavailable") return;
@@ -1424,13 +1699,23 @@
         console.warn("[sudoku] guest peer error", err);
       }
     });
+
+    peer.on("disconnected", function () {
+      if (peer.destroyed || state.net !== net) return;
+      setTimeout(function () {
+        try {
+          if (state.net === net && !peer.destroyed && peer.disconnected) peer.reconnect();
+        } catch (e) {}
+      }, 1500);
+    });
   }
 
   function onGuestData(net, msg) {
     if (state.net !== net || !msg || typeof msg !== "object") return;
 
     if (msg.t === "welcome") {
-      clearTimeout(net.joinTimer);
+      clearTimeout(net.attemptTimer);
+      net.attemptTimer = null;
       net.joined = true;
       net.joining = false;
       net.you = String(msg.pid || "");
@@ -1449,7 +1734,8 @@
     }
 
     if (msg.t === "reject_join") {
-      clearTimeout(net.joinTimer);
+      clearTimeout(net.attemptTimer);
+      net.attemptTimer = null;
       guestJoinFailed(net, msg.message || "지금은 들어갈 수 없어요.");
       return;
     }
@@ -1947,6 +2233,8 @@
 
   function renderLobby() {
     const frag = document.createDocumentFragment();
+    const webviewHint = inAppBrowserHint();
+    if (webviewHint) frag.appendChild(webviewHint);
     if (state.inviteCode) frag.appendChild(inviteBanner(state.inviteCode));
     frag.appendChild(profileSheet());
 
@@ -3046,11 +3334,28 @@
     });
 
     document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") {
+        resumeHostSignaling();
+        if (state.net && state.net.role === "guest") {
+          state.net.lastPongAt = Date.now();
+          if (state.net.conn && state.net.conn.open) {
+            try {
+              state.net.conn.send({ t: "ping", ts: Date.now() });
+            } catch (e) {}
+          }
+        }
+      }
       if (document.visibilityState === "visible" && audioCtx && audioCtx.state === "suspended") {
         try {
           audioCtx.resume();
         } catch (e) {}
       }
+    });
+    window.addEventListener("pageshow", function () {
+      resumeHostSignaling();
+    });
+    window.addEventListener("online", function () {
+      resumeHostSignaling();
     });
 
     render();

@@ -42,7 +42,7 @@ family-bingo-pwa/
 ```
 
 - 모든 경로가 `./` 상대 경로라서 `https://아이디.github.io/저장소이름/` 같은 하위 경로에서 그대로 동작합니다.
-- 각 게임의 Service Worker(`bingo/sw.js` → `family-bingo-shell-v4`, `sudoku/sw.js` → `family-sudoku-shell-v2`)는 자기 폴더 스코프만 맡고, 허브 Service Worker(`family-games-hub-v1`)는 루트 셸만 캐시합니다.
+- 각 게임의 Service Worker(`bingo/sw.js` → `family-bingo-shell-v5`, `sudoku/sw.js` → `family-sudoku-shell-v3`)는 자기 폴더 스코프만 맡고, 허브 Service Worker(`family-games-hub-v1`)는 루트 셸만 캐시합니다.
 - 각 게임의 자세한 기능·규칙은 [`bingo/README.md`](./bingo/README.md), [`sudoku/README.md`](./sudoku/README.md)를 보세요.
 
 ## GitHub Pages 배포

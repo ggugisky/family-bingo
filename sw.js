@@ -1,5 +1,5 @@
 /* 우리 가족 게임즈 — 허브 Service Worker (root hub shell only)
-   ./bingo/ 와 ./sudoku/ 는 각자의 Service Worker(family-bingo-shell-v3, family-sudoku-shell-v2)가
+   ./bingo/ 와 ./sudoku/ 는 각자의 Service Worker(family-bingo-shell-v4, family-sudoku-shell-v2)가
    자기 스코프를 맡으므로 허브는 루트 셸만 캐시하고 두 앱에는 간섭하지 않습니다. */
 const CACHE_NAME = "family-games-hub-v1";
 /* 예전 «빙고 단독» 루트 앱 시절의 캐시 — 돌아온 사용자에게 새 허브가 바로 보이도록 정리 */

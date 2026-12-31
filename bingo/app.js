@@ -13,6 +13,7 @@
 
   const LS_PROFILE = "bingo_profile_v1";
   const LS_SOUND = "bingo_sound_v1";
+  const LS_VOICE = "bingo_voice_v1";
   const LS_RECENT = "bingo_recent_v1";
   const SS_PID_PREFIX = "bingo_pid_";
 
@@ -101,6 +102,121 @@
     },
   ];
 
+  // ---------------------------------------------------------------- bilingual (한국어 + English)
+  // 기본 낱말 전체에 영어 표기를 붙인다. 키는 게임에서 쓰는 원래 낱말 문자열 그대로라서
+  // 방 상태·호출·줄 판정은 기존과 똑같이 동작한다.
+  const WORD_EN_MAP = {
+    // 동물 친구들
+    "강아지 🐶": "Dog", "고양이 🐱": "Cat", "카피바라 🦫": "Capybara", "코끼리 🐘": "Elephant",
+    "기린 🦒": "Giraffe", "사자 🦁": "Lion", "호랑이 🐯": "Tiger", "판다 🐼": "Panda",
+    "펭귄 🐧": "Penguin", "토끼 🐰": "Rabbit", "여우 🦊": "Fox", "곰돌이 🐻": "Bear",
+    "개구리 🐸": "Frog", "돌고래 🐬": "Dolphin", "원숭이 🐵": "Monkey", "부엉이 🦉": "Owl",
+    "햄스터 🐹": "Hamster", "거북이 🐢": "Turtle", "코알라 🐨": "Koala", "플라밍고 🦩": "Flamingo",
+    "얼룩말 🦓": "Zebra", "악어 🐊": "Crocodile", "하마 🦛": "Hippo", "공룡 🦖": "Dinosaur",
+    "다람쥐 🐿️": "Squirrel", "병아리 🐥": "Chick", "고슴도치 🦔": "Hedgehog", "수달 🦦": "Otter",
+    "알파카 🦙": "Alpaca", "나비 🦋": "Butterfly",
+    // 과일·간식
+    "딸기 🍓": "Strawberry", "망고 🥭": "Mango", "수박 🍉": "Watermelon", "바나나 🍌": "Banana",
+    "포도 🍇": "Grape", "복숭아 🍑": "Peach", "사과 🍎": "Apple", "오렌지 🍊": "Orange",
+    "파인애플 🍍": "Pineapple", "체리 🍒": "Cherry", "키위 🥝": "Kiwi", "블루베리 🫐": "Blueberry",
+    "코코넛 🥥": "Coconut", "아이스크림 🍦": "Ice Cream", "케이크 🍰": "Cake", "도넛 🍩": "Donut",
+    "쿠키 🍪": "Cookie", "초콜릿 🍫": "Chocolate", "푸딩 🍮": "Pudding", "피자 🍕": "Pizza",
+    "감자튀김 🍟": "French Fries", "와플 🧇": "Waffle", "크루아상 🥐": "Croissant", "팬케이크 🥞": "Pancake",
+    "솜사탕 🍭": "Cotton Candy", "팝콘 🍿": "Popcorn", "떡볶이 🌶️": "Tteokbokki", "김밥 🍙": "Gimbap",
+    "마카롱 🧁": "Macaron", "젤리 🍬": "Jelly",
+    // 발리 여행
+    "해변 🏖️": "Beach", "야자수 🌴": "Palm Tree", "수영장 🏊": "Swimming Pool", "스쿠터 🛵": "Scooter",
+    "서핑 🏄": "Surfing", "노을 🌅": "Sunset", "조개껍데기 🐚": "Seashell", "꽃잎 🌺": "Flower Petal",
+    "도마뱀 🦎": "Lizard", "젤라또 🍨": "Gelato", "코코넛주스 🥥": "Coconut Juice", "탄두리 🍗": "Tandoori",
+    "망고라씨 🥤": "Mango Lassi", "우산 ☂️": "Umbrella", "선글라스 🕶️": "Sunglasses", "원숭이숲 🐒": "Monkey Forest",
+    "거대동상 🗿": "Giant Statue", "파도 🌊": "Wave", "모래성 🏰": "Sandcastle", "별빛 ⭐": "Starlight",
+    "캠프 🎒": "Camp", "친구 🤝": "Friend", "사진 📸": "Photo", "수영복 🩱": "Swimsuit",
+    "무지개 🌈": "Rainbow", "구름 ☁️": "Cloud", "나시고렝 🍳": "Nasi Goreng", "셔틀버스 🚌": "Shuttle Bus",
+    "보석 💎": "Gem",
+    // 전체 섞기 보충 낱말
+    "코뿔소 🦏": "Rhino", "사랑 ❤️": "Love", "풍선 🎈": "Balloon", "로봇 🤖": "Robot",
+    "별님 🌟": "Star", "구슬 🪩": "Marble",
+  };
+
+  const NUM_ONES = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  ];
+  const NUM_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+
+  function numberToEnglish(n) {
+    n = Number(n);
+    if (!isFinite(n) || n < 0 || n > 100 || Math.floor(n) !== n) return "";
+    if (n === 100) return "one hundred";
+    if (n < 20) return NUM_ONES[n];
+    const t = Math.floor(n / 10);
+    const o = n % 10;
+    return NUM_TENS[t] + (o ? "-" + NUM_ONES[o] : "");
+  }
+
+  function stripEmojiChars(s) {
+    try {
+      return String(s || "").replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]/gu, " ");
+    } catch (e) {
+      return String(s || "").replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, " ");
+    }
+  }
+
+  // 어떤 낱말이든 영어 읽기용 문자열을 돌려준다 (없으면 빈 문자열).
+  function getWordEnglish(word) {
+    const w = String(word === undefined || word === null ? "" : word).trim();
+    if (!w) return "";
+    if (/^\d+$/.test(w)) return numberToEnglish(parseInt(w, 10));
+    if (Object.prototype.hasOwnProperty.call(WORD_EN_MAP, w)) return WORD_EN_MAP[w];
+    const parsed = splitWordEmoji(w);
+    if (parsed.isEng && parsed.emoji) return parsed.emoji; // "Apple 사과" -> "Apple"
+    if (Object.prototype.hasOwnProperty.call(WORD_EN_MAP, parsed.label)) return WORD_EN_MAP[parsed.label];
+    // 직접 입력한 낱말: 영어 알파벳 부분만 추려서 읽는다. 한글뿐이면 읽지 않는다.
+    const latin = stripEmojiChars(w).replace(/[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/g, " ").replace(/\s+/g, " ").trim();
+    if (/[A-Za-z]/.test(latin)) return latin;
+    return "";
+  }
+
+  // 화면 표시용 { ko, en, emoji } — 숫자·영어 주제·한국어 주제를 한 모양으로 돌려준다.
+  function getWordDisplay(word) {
+    const w = String(word === undefined || word === null ? "" : word).trim();
+    if (!w) return { ko: "", en: "", emoji: "", isNumber: false, isEnglishFirst: false };
+    if (/^\d+$/.test(w)) {
+      return { ko: w, en: numberToEnglish(parseInt(w, 10)), emoji: "", isNumber: true, isEnglishFirst: false };
+    }
+    const parsed = splitWordEmoji(w);
+    if (parsed.isEng) {
+      return { ko: parsed.label, en: parsed.emoji, emoji: "", isNumber: false, isEnglishFirst: true };
+    }
+    return { ko: parsed.label, en: getWordEnglish(w), emoji: parsed.emoji, isNumber: false, isEnglishFirst: false };
+  }
+
+  // 칩·배지용 두 줄 표기: main(한글 또는 영어) + sub(영어 또는 한글)
+  function getWordChipParts(word) {
+    const d = getWordDisplay(word);
+    let main = "";
+    let sub = "";
+    if (d.isEnglishFirst) {
+      main = d.en || d.ko;
+      sub = d.ko;
+    } else if (d.isNumber) {
+      main = d.ko;
+      sub = d.en;
+    } else {
+      main = d.ko + (d.emoji ? " " + d.emoji : "");
+      if (d.en && d.en.toLowerCase() !== d.ko.toLowerCase()) sub = d.en;
+    }
+    return { main: main, sub: sub, d: d };
+  }
+
+  function wordLabel(word) {
+    const d = getWordDisplay(word);
+    if (!d.ko) return "";
+    if (d.isEnglishFirst) return (d.en || d.ko) + (d.ko ? " · " + d.ko : "");
+    if (d.en && d.en.toLowerCase() !== d.ko.toLowerCase()) return d.ko + " · " + d.en;
+    return d.ko;
+  }
+
   function isValidBoardSize(size) {
     return typeof size === "number" && isFinite(size) &&
       Math.floor(size) === size && size >= MIN_BOARD_SIZE && size <= MAX_BOARD_SIZE;
@@ -154,6 +270,8 @@
     view: "lobby", // lobby | create | connecting | room
     profile: { name: "", emoji: "⭐" },
     sound: true,
+    voice: true, // 영어 읽어주기 (Text-to-Speech)
+    pendingLocalCall: null, // 내가 방금 부른 낱말 (같은 낱말을 두 번 읽지 않도록)
     hintCalled: true,
 
     // create form
@@ -186,6 +304,7 @@
   // ---------------------------------------------------------------- dom refs
   const appEl = document.getElementById("app");
   const btnSound = document.getElementById("btnSound");
+  const btnVoice = document.getElementById("btnVoice");
   const btnHome = document.getElementById("btnHome");
   const toastEl = document.getElementById("toast");
   const connBadgeEl = document.getElementById("connBadge");
@@ -316,21 +435,30 @@
   }
 
   function renderCellContent(word) {
-    const parsed = splitWordEmoji(word);
     if (!word) return [el("span", { class: "cell-text", text: "+" })];
-    if (parsed.isEng) {
+    const d = getWordDisplay(word);
+    const distinctEn = !!d.en && d.en.toLowerCase() !== d.ko.toLowerCase();
+    if (d.isEnglishFirst) {
       return [
-        el("span", { class: "cell-text", style: "font-size:1.05em;", text: parsed.emoji }),
-        el("span", { style: "font-size:0.72em; opacity:0.78; margin-top:2px; font-family:Pretendard Variable,Pretendard,sans-serif; font-weight:700;", text: parsed.label }),
+        el("span", { class: "cell-text cell-main-en", text: d.en || d.ko }),
+        d.ko ? el("span", { class: "cell-sub", text: d.ko }) : null,
       ];
     }
-    if (parsed.emoji) {
-      return [
-        el("span", { class: "cell-emoji", text: parsed.emoji }),
-        el("span", { class: "cell-text", text: parsed.label }),
-      ];
+    const kids = [];
+    if (d.emoji) kids.push(el("span", { class: "cell-emoji", text: d.emoji }));
+    kids.push(el("span", { class: "cell-text", text: d.ko }));
+    if (distinctEn) kids.push(el("span", { class: "cell-en", text: d.en }));
+    return kids;
+  }
+
+  // 낱말 칩(고르기·배치·불린 낱말) 공통 표기: 한국어 + English 두 줄
+  function renderWordChipContent(word, suffix) {
+    const parts = getWordChipParts(word);
+    const kids = [el("span", { class: "chip-main", text: parts.main + (suffix || "") })];
+    if (parts.sub && parts.sub.toLowerCase() !== parts.main.toLowerCase()) {
+      kids.push(el("span", { class: "chip-en", text: parts.sub }));
     }
-    return [el("span", { class: "cell-text", text: parsed.label })];
+    return kids;
   }
 
   // ---------------------------------------------------------------- storage
@@ -475,6 +603,56 @@
     [523, 659, 784, 1046].forEach(function (f, i) {
       setTimeout(function () { playTone(f, 0.22, "triangle", 0.14); }, i * 85);
     });
+  }
+
+  // ---------------------------------------------------------------- english voice (Web Speech API)
+  function pickEnglishVoice(synth) {
+    try {
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      if (!voices || !voices.length) return null;
+      let fallback = null;
+      for (let i = 0; i < voices.length; i++) {
+        const v = voices[i];
+        const lang = String(v.lang || "").toLowerCase().replace("_", "-");
+        if (lang.indexOf("en") !== 0) continue;
+        if (lang === "en-us") return v;
+        if (!fallback) fallback = v;
+      }
+      return fallback;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function stopEnglishSpeech() {
+    try {
+      const synth = window.speechSynthesis;
+      if (synth && typeof synth.cancel === "function") synth.cancel();
+    } catch (e) {}
+  }
+
+  // 낱말의 영어를 소리 내어 읽어 준다. (음성 토글이 꺼져 있거나 읽을 영어가 없으면 조용히 넘어감)
+  function speakEnglish(word) {
+    if (!state.voice) return false;
+    const text = getWordEnglish(word);
+    if (!text) return false;
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth || typeof synth.speak !== "function") return false;
+      if (typeof window.SpeechSynthesisUtterance !== "function") return false;
+      if (typeof synth.cancel === "function") synth.cancel();
+      const utter = new window.SpeechSynthesisUtterance(text);
+      utter.lang = "en-US";
+      const voice = pickEnglishVoice(synth);
+      if (voice) utter.voice = voice;
+      utter.rate = 0.88;
+      utter.pitch = 1.05;
+      utter.volume = 1;
+      synth.speak(utter);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   // ========================================================================
@@ -1513,7 +1691,10 @@
   }
 
   function submitCallWord(word) {
-    submitAction({ a: "call_word", word: word });
+    state.pendingLocalCall = { word: word, at: Date.now() };
+    const ok = submitAction({ a: "call_word", word: word });
+    if (!ok) state.pendingLocalCall = null;
+    return ok;
   }
 
   function submitMarkWord(word) {
@@ -1578,6 +1759,13 @@
         sfxBingo();
       } else if (newEventText && newEventText !== prevEventText) {
         sfxTap();
+        // 다른 사람이 부른 낱말도 영어로 읽어 준다. (내가 방금 부른 낱말은 탭할 때 이미 읽었으니 건너뜀)
+        if (room.last_event && room.last_event.type === "call" && room.last_event.word) {
+          const pending = state.pendingLocalCall;
+          state.pendingLocalCall = null;
+          const isOwnCall = !!(pending && pending.word === room.last_event.word && Date.now() - pending.at < 5000);
+          if (!isOwnCall) speakEnglish(room.last_event.word);
+        }
       }
       state.lastLineCount = newLines;
       state.lastEventText = newEventText;
@@ -2077,27 +2265,33 @@
         { class: "word-pool" },
         pool.map(function (w) {
           const picked = state.cPicked.indexOf(w) !== -1;
-          return el("button", {
-            type: "button",
-            class: "word-chip" + (picked ? " picked" : ""),
-            text: w,
-            on: {
-              click: function () {
-                sfxTap();
-                const idx = state.cPicked.indexOf(w);
-                if (idx !== -1) {
-                  state.cPicked.splice(idx, 1);
-                } else {
-                  if (state.cPicked.length >= needed) {
-                    showToast("이미 " + needed + "개를 다 골랐어요! 하나를 빼고 골라 주세요.");
-                    return;
+          return el(
+            "button",
+            {
+              type: "button",
+              class: "word-chip" + (picked ? " picked" : ""),
+              title: wordLabel(w),
+              "aria-label": wordLabel(w),
+              on: {
+                click: function () {
+                  sfxTap();
+                  speakEnglish(w);
+                  const idx = state.cPicked.indexOf(w);
+                  if (idx !== -1) {
+                    state.cPicked.splice(idx, 1);
+                  } else {
+                    if (state.cPicked.length >= needed) {
+                      showToast("이미 " + needed + "개를 다 골랐어요! 하나를 빼고 골라 주세요.");
+                      return;
+                    }
+                    state.cPicked.push(w);
                   }
-                  state.cPicked.push(w);
-                }
-                render();
+                  render();
+                },
               },
             },
-          });
+            renderWordChipContent(w)
+          );
         })
       );
       wordsSheetChildren.push(poolEl);
@@ -2152,18 +2346,24 @@
           "div",
           { class: "word-pool", style: "margin-top:10px;" },
           state.cPicked.map(function (w, idx) {
-            return el("button", {
-              type: "button",
-              class: "word-chip picked",
-              text: w + " ×",
-              on: {
-                click: function () {
-                  sfxTap();
-                  state.cPicked.splice(idx, 1);
-                  render();
+            return el(
+              "button",
+              {
+                type: "button",
+                class: "word-chip picked",
+                title: wordLabel(w),
+                "aria-label": wordLabel(w),
+                on: {
+                  click: function () {
+                    sfxTap();
+                    speakEnglish(w);
+                    state.cPicked.splice(idx, 1);
+                    render();
+                  },
                 },
               },
-            });
+              renderWordChipContent(w, " ×")
+            );
           })
         )
       );
@@ -2424,6 +2624,8 @@
           {
             type: "button",
             class: cls,
+            title: w ? wordLabel(w) : "",
+            "aria-label": w ? wordLabel(w) : "빈칸",
             on: {
               click: function () {
                 sfxTap();
@@ -2432,8 +2634,10 @@
                   return;
                 }
                 if (draft.selectedTrayWord) {
-                  boardWords[idx] = draft.selectedTrayWord;
+                  const placed = draft.selectedTrayWord;
+                  boardWords[idx] = placed;
                   draft.selectedTrayWord = null;
+                  speakEnglish(placed);
                   submitBoard(boardWords);
                   return;
                 }
@@ -2442,19 +2646,24 @@
                     draft.swapIndex = null;
                     render();
                   } else {
+                    const tappedWord = boardWords[idx] || boardWords[draft.swapIndex];
                     const tmp = boardWords[draft.swapIndex];
                     boardWords[draft.swapIndex] = boardWords[idx];
                     boardWords[idx] = tmp;
                     draft.swapIndex = null;
+                    if (tappedWord) speakEnglish(tappedWord);
                     submitBoard(boardWords);
                   }
                   return;
                 }
                 if (boardWords[idx]) {
                   draft.swapIndex = idx;
+                  speakEnglish(boardWords[idx]);
                   render();
                 } else if (remainingWords.length) {
-                  boardWords[idx] = remainingWords[0];
+                  const placed = remainingWords[0];
+                  boardWords[idx] = placed;
+                  speakEnglish(placed);
                   submitBoard(boardWords);
                 }
               },
@@ -2470,19 +2679,25 @@
       { class: "word-pool", style: "margin-top:12px;" },
       remainingWords.map(function (w) {
         const sel = draft.selectedTrayWord === w;
-        return el("button", {
-          type: "button",
-          class: "word-chip" + (sel ? " tray-selected" : ""),
-          text: w,
-          on: {
-            click: function () {
-              sfxTap();
-              draft.swapIndex = null;
-              draft.selectedTrayWord = sel ? null : w;
-              render();
+        return el(
+          "button",
+          {
+            type: "button",
+            class: "word-chip" + (sel ? " tray-selected" : ""),
+            title: wordLabel(w),
+            "aria-label": wordLabel(w),
+            on: {
+              click: function () {
+                sfxTap();
+                speakEnglish(w);
+                draft.swapIndex = null;
+                draft.selectedTrayWord = sel ? null : w;
+                render();
+              },
             },
           },
-        });
+          renderWordChipContent(w)
+        );
       })
     );
 
@@ -2606,13 +2821,27 @@
         : "진행 중";
 
     const latestWord = r.called && r.called.length ? r.called[r.called.length - 1] : null;
-    const banner = el("div", {
-      class: "event-banner" + (r.is_my_turn ? " my-turn" : ""),
-      text:
-        latestWord && !r.is_my_turn
-          ? "방금 부른 낱말: 「" + latestWord + "」"
-          : turnText,
-    });
+    let bannerClass = "event-banner";
+    if (r.is_my_turn) bannerClass += " my-turn";
+    const bannerKids = [];
+    if (latestWord && !r.is_my_turn) {
+      bannerClass += " callout";
+      const parts = getWordChipParts(latestWord);
+      bannerKids.push(el("span", { class: "callout-label", text: "방금 부른 낱말: 「" + parts.main + "」" }));
+      if (parts.sub) bannerKids.push(el("span", { class: "callout-en", text: parts.sub }));
+    } else if (r.is_my_turn) {
+      bannerKids.push(el("span", { class: "callout-label", text: turnText }));
+      if (latestWord) {
+        const parts = getWordChipParts(latestWord);
+        bannerKids.push(el("span", {
+          class: "callout-sub",
+          text: "방금 부른 낱말: 「" + parts.main + "」" + (parts.sub ? " · " + parts.sub : ""),
+        }));
+      }
+    } else {
+      bannerKids.push(el("span", { class: "callout-label", text: turnText }));
+    }
+    const banner = el("div", { class: bannerClass, title: latestWord ? wordLabel(latestWord) : "" }, bannerKids);
 
     const boardEl = el(
       "div",
@@ -2634,16 +2863,20 @@
           {
             type: "button",
             class: cls,
+            title: wordLabel(w),
+            "aria-label": wordLabel(w),
             on: {
               click: function () {
                 if (isMarked) return;
                 if (isCalled) {
                   sfxStamp();
+                  speakEnglish(w);
                   submitMarkWord(w);
                   return;
                 }
                 if (r.is_my_turn) {
                   sfxStamp();
+                  speakEnglish(w);
                   submitCallWord(w);
                 } else {
                   playTone(190, 0.08, "sawtooth", 0.06);
@@ -2710,7 +2943,15 @@
               .slice()
               .reverse()
               .map(function (w, i) {
-                return el("span", { class: "called-tag" + (i === 0 ? " latest" : ""), text: w });
+                const parts = getWordChipParts(w);
+                return el(
+                  "span",
+                  { class: "called-tag" + (i === 0 ? " latest" : ""), title: wordLabel(w) },
+                  [
+                    el("span", { class: "called-main", text: parts.main }),
+                    parts.sub ? el("span", { class: "called-en", text: parts.sub }) : null,
+                  ]
+                );
               })
           ),
         ])
@@ -2739,7 +2980,7 @@
             let cls = "cell";
             if (mset.has(w)) cls += " stamped";
             if (lset.has(idx)) cls += " in-line";
-            return el("div", { class: cls }, renderCellContent(w));
+            return el("div", { class: cls, title: wordLabel(w) }, renderCellContent(w));
           })
         );
         return el("div", { class: "mini-board-wrap" + (p.is_winner ? " winner" : "") }, [
@@ -2902,6 +3143,29 @@
     if (state.sound) sfxTap();
   });
 
+  function syncVoiceButton() {
+    if (!btnVoice) return;
+    btnVoice.textContent = state.voice ? "🔊 영어" : "🔇 영어";
+    btnVoice.setAttribute("aria-pressed", state.voice ? "true" : "false");
+    btnVoice.classList.toggle("off", !state.voice);
+  }
+  syncVoiceButton();
+  if (btnVoice) {
+    btnVoice.addEventListener("click", function () {
+      state.voice = !state.voice;
+      syncVoiceButton();
+      try {
+        localStorage.setItem(LS_VOICE, state.voice ? "1" : "0");
+      } catch (e) {}
+      if (state.voice) {
+        sfxTap();
+        speakEnglish("Hello");
+      } else {
+        stopEnglishSpeech();
+      }
+    });
+  }
+
   btnHome.addEventListener("click", goHome);
 
   document.addEventListener("visibilitychange", function () {
@@ -2929,8 +3193,10 @@
     state.profile = loadProfile();
     try {
       if (localStorage.getItem(LS_SOUND) === "0") state.sound = false;
+      if (localStorage.getItem(LS_VOICE) === "0") state.voice = false;
     } catch (e) {}
     btnSound.textContent = state.sound ? "🔊" : "🔇";
+    syncVoiceButton();
     try {
       const params = new URLSearchParams(location.search);
       const room = (params.get("room") || "").trim();
@@ -2941,6 +3207,19 @@
     render();
     registerServiceWorker();
   }
+
+  // 검증(테스트)용으로 낱말 표기·영어 읽기 도우미를 살짝 열어 둔다.
+  window.__bingoDebug = {
+    getWordEnglish: getWordEnglish,
+    getWordDisplay: getWordDisplay,
+    getWordChipParts: getWordChipParts,
+    numberToEnglish: numberToEnglish,
+    speakEnglish: speakEnglish,
+    getThemes: function () {
+      return THEMES.map(function (t) { return { id: t.id, label: t.label, words: t.words.slice() }; });
+    },
+    getState: function () { return { voice: state.voice, sound: state.sound, view: state.view }; },
+  };
 
   init();
 })();

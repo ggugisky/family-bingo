@@ -147,6 +147,7 @@ body {
   margin: 2px 0 0;
   font-size: 12px;
   color: rgba(255, 249, 238, 0.84);
+  word-break: keep-all;
 }
 
 .icon-btn {
@@ -168,6 +169,22 @@ body {
 }
 
 .icon-btn:active { transform: translateY(2px); }
+
+.icon-btn-voice {
+  font-size: 13px;
+  padding: 0 9px;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.icon-btn-voice.off { opacity: 0.62; }
+
+@media (max-width: 430px) {
+  .brand h1 { font-size: 21px; }
+  .brand p { font-size: 11px; }
+  .topbar { gap: 6px; }
+  .topbar .row { gap: 6px; }
+}
 
 /* Connection status badge row */
 .conn-row {
@@ -473,7 +490,26 @@ body {
   font-size: 15px;
   cursor: pointer;
   transition: transform 0.08s ease;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.12;
+  gap: 1px;
 }
+
+.word-chip .chip-main { white-space: nowrap; }
+
+.word-chip .chip-en {
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  opacity: 0.68;
+  white-space: nowrap;
+}
+
+.word-chip.picked .chip-en, .word-chip.tray-selected .chip-en { opacity: 0.85; }
 
 .word-chip:active { transform: scale(0.95); }
 
@@ -549,6 +585,10 @@ body {
   font-size: 17px;
   text-align: center;
   color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
 }
 
 .event-banner.my-turn {
@@ -561,6 +601,32 @@ body {
   border-color: var(--stamp-dark);
   color: #fff;
   font-size: 20px;
+}
+
+.event-banner.callout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.callout-label { line-height: 1.25; }
+
+.callout-en {
+  font-family: "Jua", "Pretendard Variable", sans-serif;
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--stamp);
+  letter-spacing: 0.01em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.callout-sub {
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
 }
 
 /* Bingo Board */
@@ -708,6 +774,42 @@ body {
   z-index: 1;
 }
 
+.cell-main-en { font-size: 1.05em; }
+
+/* 한국어 아래 작게 붙는 English (3×3~5×5에서 한국어+English를 나란히 보여 줌) */
+.cell-en {
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+  font-size: 0.62em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+  margin-top: 1px;
+  opacity: 0.7;
+  z-index: 1;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+
+/* 영어 주제(Apple · 사과)의 작은 한국어 줄 */
+.cell-sub {
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+  font-size: 0.68em;
+  font-weight: 700;
+  line-height: 1.05;
+  margin-top: 1px;
+  opacity: 0.76;
+  z-index: 1;
+  color: inherit;
+}
+
+/* 6×6 이상은 칸이 좁아서 English는 title·읽어주기로만 두고 낱말만 크게 보여 줌 */
+.board.size-6 .cell-en, .board.size-7 .cell-en, .board.size-8 .cell-en,
+.board.size-9 .cell-en, .board.size-10 .cell-en { display: none; }
+
+.board.size-5 .cell-emoji { font-size: 1.18em; margin-bottom: 0; }
+.board.size-4 .cell-emoji { font-size: 1.22em; margin-bottom: 0; }
+
 .cell-emoji {
   font-size: 1.35em;
   line-height: 1.05;
@@ -737,7 +839,22 @@ body {
   border: 1.5px solid var(--line);
   font-family: "Jua", "Pretendard Variable", sans-serif;
   font-size: 14px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.12;
+  gap: 0;
 }
+
+.called-tag .called-en {
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  opacity: 0.68;
+}
+
+.called-tag.latest .called-en { opacity: 0.85; }
 
 .called-tag.latest {
   background: var(--stamp);

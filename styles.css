@@ -550,6 +550,28 @@ body {
 .board.size-3 { grid-template-columns: repeat(3, 1fr); }
 .board.size-4 { grid-template-columns: repeat(4, 1fr); }
 .board.size-5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.board.size-6 { grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.board.size-7 { grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.board.size-8 { grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.board.size-9 { grid-template-columns: repeat(9, 1fr); gap: 4px; }
+/* 10×10은 좁은 화면에서 칸이 32px 아래로 작아지지 않도록 가로 스크롤을 허용해요. */
+.board.size-10 { grid-template-columns: repeat(10, 1fr); gap: 4px; min-width: 356px; }
+
+.board-scroll {
+  width: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+/* 8×8 이상은 카드 여백까지 써서 칸을 조금이라도 넓게 보여 줘요. */
+.board-scroll-wide { margin-left: -18px; margin-right: -18px; }
+.mini-board-wrap .board-scroll-wide { margin-left: -12px; margin-right: -12px; }
+/* 결과 화면의 작은 판은 누르지 않고 구경만 해서 꽉 채워 보여 줘요. */
+.mini-board-wrap .board.size-10 { min-width: 0; }
+
+.board-scroll > .board { margin: 0 auto; }
 
 .cell {
   position: relative;
@@ -575,6 +597,25 @@ body {
 .board.size-3 .cell { font-size: clamp(16px, 4.6vw, 22px); }
 .board.size-4 .cell { font-size: clamp(13px, 3.6vw, 18px); border-radius: 14px; }
 .board.size-5 .cell { font-size: clamp(11px, 2.8vw, 15px); border-radius: 12px; padding: 3px; }
+.board.size-6 .cell { font-size: clamp(11px, 2.7vw, 15px); border-radius: 11px; border-width: 2px; padding: 3px; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.08); }
+.board.size-7 .cell { font-size: clamp(10px, 2.35vw, 14px); border-radius: 10px; border-width: 2px; padding: 2px; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.08); }
+.board.size-8 .cell { font-size: clamp(9px, 2.1vw, 13px); border-radius: 9px; border-width: 1.5px; padding: 2px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08); }
+.board.size-9 .cell { font-size: clamp(8.5px, 1.95vw, 12px); border-radius: 8px; border-width: 1.5px; padding: 1px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08); }
+.board.size-10 .cell { font-size: clamp(8px, 1.85vw, 12px); border-radius: 8px; border-width: 1.5px; padding: 1px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08); }
+
+.board.size-6 .cell .cell-text, .board.size-7 .cell .cell-text,
+.board.size-8 .cell .cell-text, .board.size-9 .cell .cell-text,
+.board.size-10 .cell .cell-text { line-height: 1.05; }
+.board.size-6 .cell-emoji { font-size: 1.15em; margin-bottom: 0; }
+.board.size-7 .cell-emoji, .board.size-8 .cell-emoji { font-size: 1.02em; margin-bottom: 0; }
+/* 9×9·10×10은 칸이 좁아서 이모지를 숨기고 낱말만 보여 줘요. */
+.board.size-9 .cell-emoji, .board.size-10 .cell-emoji { display: none; }
+
+.board.size-6 .cell-stamp-mark, .board.size-7 .cell-stamp-mark { font-size: 9px; top: 1px; right: 2px; }
+.board.size-8 .cell-stamp-mark, .board.size-9 .cell-stamp-mark, .board.size-10 .cell-stamp-mark { display: none; }
+.board.size-6 .cell.stamped::after { border-width: 3px; inset: 6%; }
+.board.size-7 .cell.stamped::after, .board.size-8 .cell.stamped::after { border-width: 2.5px; }
+.board.size-9 .cell.stamped::after, .board.size-10 .cell.stamped::after { border-width: 2px; inset: 5%; }
 
 .cell:active { transform: scale(0.94); }
 
@@ -738,6 +779,33 @@ body {
 }
 
 .lost-list li { margin-bottom: 4px; }
+
+/* Notice (word shortage etc.) */
+.notice-warn {
+  background: var(--amber-soft);
+  border: 2px solid var(--amber);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.notice-warn-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #6B4500;
+  line-height: 1.45;
+}
+
+@media (prefers-color-scheme: dark) {
+  .notice-warn-text { color: #FFD97D; }
+}
+
+.chip-sm {
+  min-height: 38px;
+  padding: 0 11px;
+  font-size: 13px;
+}
 
 /* Toast */
 .toast {

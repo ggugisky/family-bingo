@@ -1,5 +1,5 @@
 /* 우리 가족 빙고 — Service Worker (offline app shell) */
-const CACHE_NAME = "family-bingo-shell-v1";
+const CACHE_NAME = "family-bingo-shell-v2";
 const SHELL_FILES = [
   "./",
   "./index.html",

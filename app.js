@@ -16,59 +16,71 @@
   const LS_RECENT = "bingo_recent_v1";
   const SS_PID_PREFIX = "bingo_pid_";
 
+  // 빙고판 크기: 3×3 ~ 10×10 (최대 100칸)
+  const MIN_BOARD_SIZE = 3;
+  const MAX_BOARD_SIZE = 10;
+  const BOARD_SIZES = [3, 4, 5, 6, 7, 8, 9, 10];
+  const ALL_THEME_TARGET = 120;
+
+  const ANIMAL_WORDS = [
+    "강아지 🐶", "고양이 🐱", "카피바라 🦫", "코끼리 🐘", "기린 🦒",
+    "사자 🦁", "호랑이 🐯", "판다 🐼", "펭귄 🐧", "토끼 🐰",
+    "여우 🦊", "곰돌이 🐻", "개구리 🐸", "돌고래 🐬", "원숭이 🐵",
+    "부엉이 🦉", "햄스터 🐹", "거북이 🐢", "코알라 🐨", "플라밍고 🦩",
+    "얼룩말 🦓", "악어 🐊", "하마 🦛", "공룡 🦖", "다람쥐 🐿️",
+    "병아리 🐥", "고슴도치 🦔", "수달 🦦", "알파카 🦙", "나비 🦋",
+  ];
+
+  const ENGLISH_WORDS = [
+    "Apple 사과", "Star 별", "Sun 해", "Moon 달", "Cloud 구름",
+    "Beach 해변", "Wave 파도", "Fish 물고기", "Bird 새", "Cat 고양이",
+    "Dog 강아지", "Lion 사자", "Bear 곰", "Cake 케이크", "Smile 미소",
+    "Happy 행복", "Rain 비", "Tree 나무", "Flower 꽃", "Book 책",
+    "Heart 하트", "Music 음악", "Jump 점프", "Swim 수영", "Blue 파랑",
+    "Green 초록", "Mango 망고", "Candy 사탕", "Birdie 아기새", "Dream 꿈",
+  ];
+
+  const FRUIT_WORDS = [
+    "딸기 🍓", "망고 🥭", "수박 🍉", "바나나 🍌", "포도 🍇",
+    "복숭아 🍑", "사과 🍎", "오렌지 🍊", "파인애플 🍍", "체리 🍒",
+    "키위 🥝", "블루베리 🫐", "코코넛 🥥", "아이스크림 🍦", "케이크 🍰",
+    "도넛 🍩", "쿠키 🍪", "초콜릿 🍫", "푸딩 🍮", "피자 🍕",
+    "감자튀김 🍟", "와플 🧇", "크루아상 🥐", "팬케이크 🥞", "솜사탕 🍭",
+    "팝콘 🍿", "떡볶이 🌶️", "김밥 🍙", "마카롱 🧁", "젤리 🍬",
+  ];
+
+  const BALI_WORDS = [
+    "해변 🏖️", "야자수 🌴", "수영장 🏊", "스쿠터 🛵", "서핑 🏄",
+    "노을 🌅", "조개껍데기 🐚", "꽃잎 🌺", "도마뱀 🦎", "젤라또 🍨",
+    "코코넛주스 🥥", "탄두리 🍗", "망고라씨 🥤", "우산 ☂️", "선글라스 🕶️",
+    "카피바라 🦫", "원숭이숲 🐒", "거대동상 🗿", "파도 🌊", "모래성 🏰",
+    "별빛 ⭐", "캠프 🎒", "친구 🤝", "사진 📸", "수영복 🩱",
+    "무지개 🌈", "구름 ☁️", "나시고렝 🍳", "셔틀버스 🚌", "보석 💎",
+  ];
+
+  // 네 주제를 합친 「전체 섞기」 — 겹치는 낱말(카피바라)은 하나만 두고,
+  // 모자라면 새 낱말로 채워 정확히 120개를 맞춘다.
+  function buildAllWords() {
+    const out = [];
+    [ANIMAL_WORDS, ENGLISH_WORDS, FRUIT_WORDS, BALI_WORDS].forEach(function (list) {
+      list.forEach(function (w) {
+        if (out.indexOf(w) === -1) out.push(w);
+      });
+    });
+    const TOP_UP = ["코뿔소 🦏", "사랑 ❤️", "풍선 🎈", "로봇 🤖", "별님 🌟", "구슬 🪩"];
+    for (let i = 0; i < TOP_UP.length && out.length < ALL_THEME_TARGET; i++) {
+      if (out.indexOf(TOP_UP[i]) === -1) out.push(TOP_UP[i]);
+    }
+    return out;
+  }
+  const ALL_WORDS = buildAllWords();
+
   const THEMES = [
-    {
-      id: "animals",
-      label: "동물 친구들",
-      emoji: "🐶",
-      words: [
-        "강아지 🐶", "고양이 🐱", "카피바라 🦫", "코끼리 🐘", "기린 🦒",
-        "사자 🦁", "호랑이 🐯", "판다 🐼", "펭귄 🐧", "토끼 🐰",
-        "여우 🦊", "곰돌이 🐻", "개구리 🐸", "돌고래 🐬", "원숭이 🐵",
-        "부엉이 🦉", "햄스터 🐹", "거북이 🐢", "코알라 🐨", "플라밍고 🦩",
-        "얼룩말 🦓", "악어 🐊", "하마 🦛", "공룡 🦖", "다람쥐 🐿️",
-        "병아리 🐥", "고슴도치 🦔", "수달 🦦", "알파카 🦙", "나비 🦋",
-      ],
-    },
-    {
-      id: "english",
-      label: "쉬운 영어",
-      emoji: "🔤",
-      words: [
-        "Apple 사과", "Star 별", "Sun 해", "Moon 달", "Cloud 구름",
-        "Beach 해변", "Wave 파도", "Fish 물고기", "Bird 새", "Cat 고양이",
-        "Dog 강아지", "Lion 사자", "Bear 곰", "Cake 케이크", "Smile 미소",
-        "Happy 행복", "Rain 비", "Tree 나무", "Flower 꽃", "Book 책",
-        "Heart 하트", "Music 음악", "Jump 점프", "Swim 수영", "Blue 파랑",
-        "Green 초록", "Mango 망고", "Candy 사탕", "Birdie 아기새", "Dream 꿈",
-      ],
-    },
-    {
-      id: "fruits",
-      label: "과일·간식",
-      emoji: "🍓",
-      words: [
-        "딸기 🍓", "망고 🥭", "수박 🍉", "바나나 🍌", "포도 🍇",
-        "복숭아 🍑", "사과 🍎", "오렌지 🍊", "파인애플 🍍", "체리 🍒",
-        "키위 🥝", "블루베리 🫐", "코코넛 🥥", "아이스크림 🍦", "케이크 🍰",
-        "도넛 🍩", "쿠키 🍪", "초콜릿 🍫", "푸딩 🍮", "피자 🍕",
-        "감자튀김 🍟", "와플 🧇", "크루아상 🥐", "팬케이크 🥞", "솜사탕 🍭",
-        "팝콘 🍿", "떡볶이 🌶️", "김밥 🍙", "마카롱 🧁", "젤리 🍬",
-      ],
-    },
-    {
-      id: "bali",
-      label: "발리 여행",
-      emoji: "🌴",
-      words: [
-        "해변 🏖️", "야자수 🌴", "수영장 🏊", "스쿠터 🛵", "서핑 🏄",
-        "노을 🌅", "조개껍데기 🐚", "꽃잎 🌺", "도마뱀 🦎", "젤라또 🍨",
-        "코코넛주스 🥥", "탄두리 🍗", "망고라씨 🥤", "우산 ☂️", "선글라스 🕶️",
-        "카피바라 🦫", "원숭이숲 🐒", "거대동상 🗿", "파도 🌊", "모래성 🏰",
-        "별빛 ⭐", "캠프 🎒", "친구 🤝", "사진 📸", "수영복 🩱",
-        "무지개 🌈", "구름 ☁️", "나시고렝 🍳", "셔틀버스 🚌", "보석 💎",
-      ],
-    },
+    { id: "animals", label: "동물 친구들", emoji: "🐶", words: ANIMAL_WORDS },
+    { id: "english", label: "쉬운 영어", emoji: "🔤", words: ENGLISH_WORDS },
+    { id: "fruits", label: "과일·간식", emoji: "🍓", words: FRUIT_WORDS },
+    { id: "bali", label: "발리 여행", emoji: "🌴", words: BALI_WORDS },
+    { id: "all", label: "전체 섞기 (" + ALL_WORDS.length + "개)", emoji: "🎁", words: ALL_WORDS },
     {
       id: "numbers",
       label: "숫자 (1~25)",
@@ -81,7 +93,50 @@
       emoji: "🎲",
       words: Array.from({ length: 50 }, function (_, i) { return String(i + 1); }),
     },
+    {
+      id: "numbers100",
+      label: "숫자 (1~100)",
+      emoji: "💯",
+      words: Array.from({ length: 100 }, function (_, i) { return String(i + 1); }),
+    },
   ];
+
+  function isValidBoardSize(size) {
+    return typeof size === "number" && isFinite(size) &&
+      Math.floor(size) === size && size >= MIN_BOARD_SIZE && size <= MAX_BOARD_SIZE;
+  }
+
+  // 한 판에서 만들 수 있는 빙고 줄 수는 가로 size + 세로 size + 대각선 2 = 2*size+2.
+  // 목표 줄 수 선택지는 1줄 ~ min(size+2, 10)줄.
+  function maxGoalFor(size) {
+    return Math.min(size + 2, 10);
+  }
+
+  function goalOptionsFor(size) {
+    const max = maxGoalFor(size);
+    const out = [];
+    for (let g = 1; g <= max; g++) out.push(g);
+    return out;
+  }
+
+  function defaultGoalFor(size) {
+    if (size === 3) return 2;
+    if (size >= 8) return 2; // 큰 판은 한 줄도 만들기 어려워서 기본 목표를 낮춰요
+    return 3;
+  }
+
+  function boardSizeLabel(sz) {
+    if (sz === 3) return "3×3 (별이 추천)";
+    if (sz === 5) return "5×5 (정통)";
+    if (sz === 10) return "10×10 (도전!)";
+    return sz + "×" + sz;
+  }
+
+  // 좁은 화면에서 큰 판의 칸이 너무 작아지지 않도록 가로 스크롤 상자로 감싼다.
+  // 8×8 이상은 카드 좌우 여백까지 써서 칸을 최대한 넓게 보여 준다.
+  function boardScroller(boardEl, size) {
+    return el("div", { class: "board-scroll" + (size >= 8 ? " board-scroll-wide" : "") }, [boardEl]);
+  }
 
   const PRESET_PROFILES = [
     { name: "지미", emoji: "👨" },
@@ -432,7 +487,10 @@
   function defaultTitle(themeId, size) {
     const t = themeById(themeId);
     const label = themeId === "custom" ? "직접 만든 빙고" : (t ? t.label : "우리 가족 빙고");
-    return sanitizeName(label + " " + size + "×" + size);
+    const full = label + " " + size + "×" + size;
+    // 이름은 16자까지라서 긴 주제 이름(전체 섞기 · 숫자 1~100 등)에 큰 판이 붙으면
+    // 잘리지 않게 "10×10 빙고"로 줄인다.
+    return sanitizeName(full.length <= 16 ? full : (size + "×" + size + " 빙고"));
   }
 
   function createHostRoom(code, payload) {
@@ -975,11 +1033,19 @@
       showToast("연결 모듈(PeerJS)을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.");
       return;
     }
-    const needed = payload.size * payload.size;
-    if (!Array.isArray(payload.words) || payload.words.length !== needed) {
-      showToast(payload.size + "×" + payload.size + " 빙고는 낱말이 정확히 " + needed + "개 필요해요.");
+    payload = payload || {};
+    const size = Number(payload.size);
+    if (!isValidBoardSize(size)) {
+      showToast("빙고판 크기는 " + MIN_BOARD_SIZE + "×" + MIN_BOARD_SIZE + "부터 " + MAX_BOARD_SIZE + "×" + MAX_BOARD_SIZE + "까지 고를 수 있어요.");
       return;
     }
+    const needed = size * size;
+    if (!Array.isArray(payload.words) || payload.words.length !== needed) {
+      showToast(size + "×" + size + " 빙고는 낱말이 정확히 " + needed + "개 필요해요.");
+      return;
+    }
+    const goalLines = Math.max(1, Math.min(Math.floor(Number(payload.goal_lines) || 1), size * 2 + 2));
+    payload = Object.assign({}, payload, { size: size, goal_lines: goalLines });
     closeHostRoom(null);
     cleanupNet();
     state.inviteCode = null;
@@ -1823,8 +1889,9 @@
   }
 
   function initCreateDefaults(themeId, size) {
+    if (!isValidBoardSize(size)) size = 3;
     state.cSize = size;
-    state.cGoal = size === 3 ? 2 : 3;
+    state.cGoal = defaultGoalFor(size);
     state.cTheme = themeId;
     const t = themeById(themeId);
     const needed = size * size;
@@ -1845,17 +1912,16 @@
     const sizeRow = el(
       "div",
       { class: "row" },
-      [3, 4, 5].map(function (sz) {
-        const label = sz === 3 ? "3×3 (별이 추천)" : sz === 4 ? "4×4" : "5×5 (정통)";
+      BOARD_SIZES.map(function (sz) {
         return el("button", {
           type: "button",
           class: "chip" + (state.cSize === sz ? " active" : ""),
-          text: label,
+          text: boardSizeLabel(sz),
           on: {
             click: function () {
               sfxTap();
               state.cSize = sz;
-              state.cGoal = sz === 3 ? 2 : 3;
+              state.cGoal = defaultGoalFor(sz);
               const n = sz * sz;
               if (state.cPicked.length > n) {
                 state.cPicked = state.cPicked.slice(0, n);
@@ -1875,7 +1941,7 @@
     const goalRow = el(
       "div",
       { class: "row" },
-      [1, 2, 3, 4, 5].map(function (g) {
+      goalOptionsFor(state.cSize).map(function (g) {
         return el("button", {
           type: "button",
           class: "chip" + (state.cGoal === g ? " active" : ""),
@@ -1883,7 +1949,7 @@
           on: {
             click: function () {
               sfxTap();
-              state.cGoal = g;
+              state.cGoal = Math.max(1, Math.min(g, maxGoalFor(state.cSize)));
               render();
             },
           },
@@ -1916,6 +1982,53 @@
       })
     );
 
+    const themeDef = themeById(state.cTheme);
+    let shortageNotice = null;
+    if (state.cTheme !== "custom" && themeDef && pool.length < needed) {
+      const lack = needed - pool.length;
+      const switchTheme = function (id) {
+        sfxTap();
+        const tt = themeById(id);
+        if (!tt) return;
+        state.cTheme = id;
+        state.cPicked = shuffleArray(tt.words).slice(0, needed);
+        render();
+      };
+      shortageNotice = el("div", { class: "notice-warn" }, [
+        el("p", {
+          class: "notice-warn-text",
+          text:
+            "「" + themeDef.label + "」 낱말은 " + pool.length + "개라서 " +
+            state.cSize + "×" + state.cSize + " (" + needed + "칸)에는 " + lack +
+            "개가 더 필요해요. 아래 ‘직접 추가’로 낱말을 더 담거나, 다른 주제를 골라 주세요.",
+        }),
+        el("div", { class: "row", style: "margin-top:6px;" }, [
+          el("button", {
+            type: "button",
+            class: "chip chip-sm",
+            text: "🎁 전체 섞기 (" + ALL_WORDS.length + "개)로 바꾸기",
+            on: {
+              click: function () { switchTheme("all"); },
+            },
+          }),
+          el("button", {
+            type: "button",
+            class: "chip chip-sm",
+            text: "💯 숫자 (1~100)로 바꾸기",
+            on: {
+              click: function () { switchTheme("numbers100"); },
+            },
+          }),
+        ]),
+      ]);
+    } else if (state.cTheme !== "custom" && pool.length >= needed && state.cPicked.length < needed) {
+      shortageNotice = el("p", {
+        class: "muted",
+        style: "margin:0 2px 10px;",
+        text: "낱말을 " + (needed - state.cPicked.length) + "개 더 고르거나 [🎲 랜덤 다시 뽑기]를 눌러 주세요.",
+      });
+    }
+
     const pickCountBadge = el("span", {
       class: "badge " + (state.cPicked.length === needed ? "badge-mint" : "badge-amber"),
       text: "선택 " + state.cPicked.length + " / " + needed,
@@ -1927,6 +2040,7 @@
         pickCountBadge,
       ]),
     ];
+    if (shortageNotice) wordsSheetChildren.push(shortageNotice);
 
     if (pool.length) {
       wordsSheetChildren.push(
@@ -2061,7 +2175,9 @@
       text:
         state.cPicked.length === needed
           ? "🎉 이 낱말로 빙고방 열기!"
-          : "낱말을 " + (needed - state.cPicked.length) + "개 더 골라 주세요",
+          : state.cTheme !== "custom" && themeDef && pool.length < needed
+            ? "낱말이 " + (needed - pool.length) + "개 부족해요 · 아래에서 더 담아 주세요"
+            : "낱말을 " + (needed - state.cPicked.length) + "개 더 골라 주세요",
       disabled: state.cPicked.length !== needed,
       on: {
         click: function () {
@@ -2098,6 +2214,14 @@
         sizeRow,
         el("div", { class: "spacer" }),
         goalRow,
+        el("p", {
+          class: "muted",
+          style: "margin:8px 2px 0;",
+          text:
+            state.cSize + "×" + state.cSize + " 판은 가로·세로·대각선까지 최대 " +
+            (state.cSize * 2 + 2) + "줄이에요. 목표는 1~" + maxGoalFor(state.cSize) +
+            "줄에서 고를 수 있어요.",
+        }),
         el("div", { class: "spacer" }),
         el("h2", { class: "sheet-title", style: "margin-top:10px;", text: "주제 고르기" }),
         themeRow,
@@ -2411,7 +2535,7 @@
 
     const sheetKids = [
       el("div", { class: "event-banner", style: "margin-bottom:12px;", text: guide }),
-      boardEl,
+      boardScroller(boardEl, r.size),
       el("div", { class: "spacer" }),
       el("div", { class: "row", style: "justify-content:center; margin-top:10px;" }, buttons),
     ];
@@ -2553,7 +2677,7 @@
             text: "내 빙고: " + me.lines + "줄 / 목표 " + r.goal_lines + "줄",
           }),
       el("div", { class: "spacer" }),
-      boardEl,
+      boardScroller(boardEl, r.size),
       el("div", { class: "row", style: "justify-content:center; margin-top:12px;" }, [
         el("button", {
           type: "button",
@@ -2628,7 +2752,7 @@
               text: p.lines + "줄",
             }),
           ]),
-          bEl,
+          boardScroller(bEl, r.size),
         ]);
       })
     );
@@ -2659,7 +2783,7 @@
               const size = r.size;
               closeHostRoom("호스트가 새 방을 만들기 위해 이 방을 닫았어요. 수고했어요!");
               resetRoomLocal();
-              initCreateDefaults("fruits", size);
+              initCreateDefaults(size >= 7 ? "numbers100" : "fruits", size);
               state.view = "create";
               render();
             },

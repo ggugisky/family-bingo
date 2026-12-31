@@ -1,61 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="우리 가족 빙고">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="우리 가족 게임즈">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#338E8F"/>
-      <stop offset="1" stop-color="#135557"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2F8889"/>
+      <stop offset="1" stop-color="#115052"/>
     </linearGradient>
     <radialGradient id="hi" cx="0.18" cy="0.1" r="0.6">
       <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
       <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="warm" cx="0.92" cy="0.95" r="0.5">
-      <stop offset="0" stop-color="#FFD67A" stop-opacity="0.16"/>
+    <radialGradient id="warm" cx="0.9" cy="0.94" r="0.5">
+      <stop offset="0" stop-color="#FFD67A" stop-opacity="0.2"/>
       <stop offset="1" stop-color="#FFD67A" stop-opacity="0"/>
     </radialGradient>
     <clipPath id="round">
       <rect width="512" height="512" rx="112"/>
     </clipPath>
-    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#062122" flood-opacity="0.42"/>
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#041F20" flood-opacity="0.4"/>
     </filter>
-    <filter id="badgeShadow" x="-30%" y="-30%" width="160%" height="170%">
-      <feDropShadow dx="0" dy="6" stdDeviation="1.2" flood-color="#962816" flood-opacity="0.85"/>
+    <filter id="diceShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#041F20" flood-opacity="0.42"/>
     </filter>
   </defs>
-
   <g clip-path="url(#round)">
     <rect width="512" height="512" fill="url(#bg)"/>
     <rect width="512" height="512" fill="url(#hi)"/>
     <rect width="512" height="512" fill="url(#warm)"/>
 
-    <!-- cream bingo card, tilted -->
-    <g transform="rotate(-5.5 256 256)" filter="url(#cardShadow)">
-      <rect x="100" y="100" width="312" height="312" rx="44" fill="#FFF9EE" stroke="#E3D6BC" stroke-width="4"/>
+    <!-- cream game board -->
+    <g transform="rotate(-5 256 251)" filter="url(#cardShadow)">
+      <rect x="86" y="82" width="338" height="338" rx="48" fill="#FFF9EE" stroke="#E3D6BC" stroke-width="5"/>
       <!-- 3x3 cells -->
-      <g fill="#F4EAD6" stroke="#E3D6BC" stroke-width="4">
-        <rect x="126" y="126" width="77.3" height="77.3" rx="18" fill="#FDE3DC" stroke="#E94F37"/>
-        <rect x="217.3" y="126" width="77.3" height="77.3" rx="18"/>
-        <rect x="308.7" y="126" width="77.3" height="77.3" rx="18" fill="#FDE3DC" stroke="#E94F37"/>
-        <rect x="126" y="217.3" width="77.3" height="77.3" rx="18"/>
-        <rect x="217.3" y="217.3" width="77.3" height="77.3" rx="18" fill="#FDE3DC" stroke="#E94F37"/>
-        <rect x="308.7" y="217.3" width="77.3" height="77.3" rx="18"/>
-        <rect x="126" y="308.7" width="77.3" height="77.3" rx="18"/>
-        <rect x="217.3" y="308.7" width="77.3" height="77.3" rx="18"/>
-        <rect x="308.7" y="308.7" width="77.3" height="77.3" rx="18" fill="#FDE3DC" stroke="#E94F37"/>
+      <g>
+        <rect x="116" y="112" width="90" height="90" rx="19" fill="#FDE3DC"/>
+        <rect x="211" y="112" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="306" y="112" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="116" y="207" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="211" y="207" width="90" height="90" rx="19" fill="#E3EFFC"/>
+        <rect x="306" y="207" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="116" y="302" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="211" y="302" width="90" height="90" rx="19" fill="#F4EAD6"/>
+        <rect x="306" y="302" width="90" height="90" rx="19" fill="#DCF7ED"/>
       </g>
-      <!-- coral stamps -->
-      <g fill="none" stroke="#E94F37" stroke-width="12">
-        <circle cx="164.7" cy="164.7" r="25.5"/>
-        <circle cx="347.3" cy="164.7" r="25.5"/>
-        <circle cx="256" cy="256" r="25.5"/>
-        <circle cx="347.3" cy="347.3" r="25.5"/>
+      <!-- coral stamp -->
+      <circle cx="161" cy="157" r="27" fill="#E94F37"/>
+      <circle cx="161" cy="157" r="16" fill="#FDE3DC"/>
+      <circle cx="161" cy="157" r="8.5" fill="#E94F37"/>
+      <!-- blue pips -->
+      <g fill="#2F7CD1">
+        <circle cx="256" cy="252" r="9.5"/>
+        <circle cx="235" cy="231" r="9.5"/>
+        <circle cx="277" cy="231" r="9.5"/>
+        <circle cx="235" cy="273" r="9.5"/>
+        <circle cx="277" cy="273" r="9.5"/>
       </g>
+      <!-- amber sparkle -->
+      <path d="M351 328 L363 347 L351 366 L339 347 Z" fill="#F4A922"/>
     </g>
 
-    <!-- coral B badge -->
-    <g transform="rotate(8 419 419)" filter="url(#badgeShadow)">
-      <rect x="372" y="372" width="94" height="94" rx="26" fill="#E94F37"/>
-      <text x="419" y="440" text-anchor="middle" font-family="Jua, 'DejaVu Sans', 'FreeSans', Arial, sans-serif" font-size="64" font-weight="700" fill="#FFFFFF">B</text>
+    <!-- coral dice -->
+    <g transform="rotate(8 400 400)" filter="url(#diceShadow)">
+      <rect x="330" y="330" width="140" height="133" rx="34" fill="#C23822"/>
+      <rect x="330" y="330" width="140" height="140" rx="34" fill="#E94F37"/>
+      <g fill="#FFF9EE">
+        <circle cx="367" cy="364" r="12"/>
+        <circle cx="433" cy="364" r="12"/>
+        <circle cx="400" cy="397" r="12"/>
+        <circle cx="367" cy="430" r="12"/>
+        <circle cx="433" cy="430" r="12"/>
+      </g>
     </g>
   </g>
 </svg>

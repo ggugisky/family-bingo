@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="우리 가족 스도쿠">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#38A0A2"/>
+      <stop offset="1" stop-color="#185456"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.12" r="0.7">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A93E0"/>
+      <stop offset="1" stop-color="#2F7CD1"/>
+    </linearGradient>
+    <linearGradient id="gPink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F06FAE"/>
+      <stop offset="1" stop-color="#E9559B"/>
+    </linearGradient>
+    <linearGradient id="gAmber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7AE3C"/>
+      <stop offset="1" stop-color="#F09819"/>
+    </linearGradient>
+    <linearGradient id="gMint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#33B98B"/>
+      <stop offset="1" stop-color="#1FA57A"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#0A282A" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#glow)"/>
+
+  <!-- board -->
+  <rect x="66" y="66" width="380" height="380" rx="30" fill="#FFF9EE" filter="url(#soft)"/>
+
+  <!-- tiles: 3x3, cell 101.3, gap 8, inner 26 -->
+  <!-- row 0: blue 2, empty, pink 8 -->
+  <rect x="92" y="92" width="101" height="101" rx="15" fill="url(#gBlue)"/>
+  <text x="142.5" y="165" text-anchor="middle" font-family="'DejaVu Sans', 'Arial Black', Arial, sans-serif" font-weight="700" font-size="64" fill="#FFFFFF">2</text>
+  <rect x="205" y="92" width="101" height="101" rx="15" fill="#F4EAD6"/>
+  <rect x="318" y="92" width="101" height="101" rx="15" fill="url(#gPink)"/>
+  <text x="368.5" y="165" text-anchor="middle" font-family="'DejaVu Sans', 'Arial Black', Arial, sans-serif" font-weight="700" font-size="64" fill="#FFFFFF">8</text>
+
+  <!-- row 1: empty, amber 5, empty -->
+  <rect x="92" y="205" width="101" height="101" rx="15" fill="#F4EAD6"/>
+  <rect x="205" y="205" width="101" height="101" rx="15" fill="url(#gAmber)"/>
+  <text x="255.5" y="278" text-anchor="middle" font-family="'DejaVu Sans', 'Arial Black', Arial, sans-serif" font-weight="700" font-size="64" fill="#FFFFFF">5</text>
+  <rect x="318" y="205" width="101" height="101" rx="15" fill="#F4EAD6"/>
+
+  <!-- row 2: mint 9, empty, empty -->
+  <rect x="92" y="318" width="101" height="101" rx="15" fill="url(#gMint)"/>
+  <text x="142.5" y="391" text-anchor="middle" font-family="'DejaVu Sans', 'Arial Black', Arial, sans-serif" font-weight="700" font-size="64" fill="#FFFFFF">9</text>
+  <rect x="205" y="318" width="101" height="101" rx="15" fill="#F4EAD6"/>
+  <rect x="318" y="318" width="101" height="101" rx="15" fill="#F4EAD6"/>
+
+  <!-- sparkle -->
+  <path d="M453 34 L461.5 53.5 L481 62 L461.5 70.5 L453 90 L444.5 70.5 L425 62 L444.5 53.5 Z" fill="#FFD666"/>
+</svg>

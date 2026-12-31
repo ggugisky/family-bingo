@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>우리 가족 빙고</title>
-<meta name="description" content="가족과 함께 도장 쾅! PeerJS P2P로 최대 4명이 함께하는 온라인 빙고 게임">
+<title>우리 가족 게임즈</title>
+<meta name="description" content="지미 · 한나 · 별이의 발리 놀이방 — 우리 가족 빙고와 우리 가족 스도쿠를 한곳에서!">
 <meta name="theme-color" content="#247374">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="가족빙고">
+<meta name="apple-mobile-web-app-title" content="가족게임즈">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
@@ -19,31 +19,67 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="./styles.css">
+<script>
+  /* 옛 빙고 초대 링크(…/family-bingo/?room=1234)는 빙고 앱으로 바로 보냅니다. */
+  (function () {
+    try {
+      if (new URLSearchParams(location.search).get("room")) {
+        location.replace("./bingo/" + location.search);
+      }
+    } catch (e) {}
+  })();
+</script>
 </head>
 <body>
 <div class="wrap">
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">B</div>
-      <div>
-        <h1>우리 가족 빙고</h1>
-        <p id="subTitle">주제를 골라 판을 꾸미고 같이 도장 쾅!</p>
-      </div>
-    </div>
-    <div class="row" style="flex-wrap:nowrap;">
-      <button type="button" class="icon-btn" id="btnSound" aria-label="효과음 켜고 끄기">🔊</button>
-      <button type="button" class="icon-btn hidden" id="btnHome" aria-label="로비로 가기">🏠</button>
-    </div>
+  <header class="hero">
+    <img class="hero-icon" src="./icons/icon-192.png" alt="" width="84" height="84">
+    <p class="eyebrow">패밀리 미니게임 허브</p>
+    <h1>우리 가족 게임즈</h1>
+    <p class="subtitle">지미 · 한나 · 별이의 발리 놀이방</p>
   </header>
-  <div class="conn-row">
-    <span class="conn-badge hidden" id="connBadge" aria-live="polite"></span>
-  </div>
 
-  <main id="app"></main>
+  <main class="games" aria-label="게임 선택">
+    <a class="game-card game-card--bingo" href="./bingo/">
+      <div class="game-top">
+        <span class="game-emoji" aria-hidden="true">🎲</span>
+        <span class="game-go" aria-hidden="true">→</span>
+      </div>
+      <h2>우리 가족 빙고</h2>
+      <p class="game-desc">주제를 골라 판을 꾸미고, 같이 도장 쾅!</p>
+      <ul class="badges">
+        <li>2~4인 P2P</li>
+        <li>3×3~10×10</li>
+        <li>주제 8종</li>
+      </ul>
+    </a>
+
+    <a class="game-card game-card--sudoku" href="./sudoku/">
+      <div class="game-top">
+        <span class="game-emoji" aria-hidden="true">🧩</span>
+        <span class="game-go" aria-hidden="true">→</span>
+      </div>
+      <h2>우리 가족 스도쿠</h2>
+      <p class="game-desc">같이 머리 쓰는 협동 스도쿠, 먼저 맞히는 경쟁 스도쿠!</p>
+      <ul class="badges">
+        <li>협동 5분 · 경쟁</li>
+        <li>최대 4인</li>
+        <li>10×10~50×50</li>
+      </ul>
+    </a>
+  </main>
+
+  <footer class="foot">
+    <p class="foot-tip">📶 서버 없이 <strong>PeerJS(P2P)</strong>로 연결돼요. 방을 만든 <strong>호스트 화면</strong>은 게임이 끝날 때까지 켜 두세요.</p>
+    <p class="foot-tip">📲 브라우저 메뉴에서 <strong>“홈 화면에 추가”</strong>를 누르면 앱처럼 열려요.</p>
+  </footer>
 </div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-<script src="./app.js" defer></script>
+<script>
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("./sw.js").catch(function () {});
+    });
+  }
+</script>
 </body>
 </html>

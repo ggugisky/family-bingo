@@ -11,7 +11,7 @@
   - 허브: https://ggugisky.github.io/family-bingo/
   - 빙고: https://ggugisky.github.io/family-bingo/bingo/
   - 스도쿠: https://ggugisky.github.io/family-bingo/sudoku/
-- 두 게임 모두 서버 없이 **PeerJS(WebRTC P2P)** 로 연결되며, GitHub Pages 같은 정적 호스팅에 폴더째 올리면 바로 설치형 PWA(**홈 화면에 추가**)로 쓸 수 있습니다.
+- 두 게임 모두 **PeerJS(WebRTC P2P)** 로 먼저 연결을 시도하고, 통신사 NAT·호텔 와이파이처럼 직접 연결이 막히면 **암호화된 안전 릴레이(WSS 443 · AES-GCM)** 로 자동 전환됩니다. 서버를 따로 두지 않고 GitHub Pages 같은 정적 호스팅에 폴더째 올리면 바로 설치형 PWA(**홈 화면에 추가**)로 쓸 수 있습니다.
 - **호스트(방을 만든 사람)의 화면이 방 그 자체**예요. 게임 중에는 호스트 화면을 켜 두세요.
 
 ## 쓰는 방법
@@ -37,12 +37,12 @@ family-bingo-pwa/
 ├── icons/                # 허브 아이콘 (icon-192 · icon-512 · apple-touch-icon · icon.svg)
 ├── .nojekyll             # GitHub Pages에서 Jekyll 처리 생략
 ├── README.md             # 이 문서
-├── bingo/                # 🎲 우리 가족 빙고 (자체 index.html · app.js · sw.js · README.md …)
+├── bingo/                # 🎲 우리 가족 빙고 (자체 index.html · app.js · relay.js · vendor/peerjs.min.js · sw.js · README.md …)
 └── sudoku/               # 🧩 우리 가족 스도쿠 (자체 index.html · app.js · sw.js · README.md …)
 ```
 
 - 모든 경로가 `./` 상대 경로라서 `https://아이디.github.io/저장소이름/` 같은 하위 경로에서 그대로 동작합니다.
-- 각 게임의 Service Worker(`bingo/sw.js` → `family-bingo-shell-v5`, `sudoku/sw.js` → `family-sudoku-shell-v3`)는 자기 폴더 스코프만 맡고, 허브 Service Worker(`family-games-hub-v1`)는 루트 셸만 캐시합니다.
+- 각 게임의 Service Worker(`bingo/sw.js` → `family-bingo-shell-v6`, `sudoku/sw.js` → `family-sudoku-shell-v4`)는 자기 폴더 스코프만 맡고, 허브 Service Worker(`family-games-hub-v2`)는 루트 셸만 캐시합니다. 셋 다 HTML/JS/CSS 는 네트워크 우선이라 새 배포가 폰에 바로 반영됩니다.
 - 각 게임의 자세한 기능·규칙은 [`bingo/README.md`](./bingo/README.md), [`sudoku/README.md`](./sudoku/README.md)를 보세요.
 
 ## GitHub Pages 배포

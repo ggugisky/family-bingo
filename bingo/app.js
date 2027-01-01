@@ -1170,51 +1170,38 @@
     hostBroadcast();
   }
 
-  // ---------------------------------------------------------------- P2P 연결 안정화 (PeerJS 1.5.4)
-  // 폰이 다른 앱(카톡·문자)으로 전환되면 시그널링 WebSocket(0.peerjs.com)이 끊겨 방 ID가 사라진다.
-  // → 호스트: 화면 잠금 방지(Wake Lock) + 복귀 즉시 reconnect + 5초 건강 확인
-  // → 참가자: peer-unavailable이면 2초 간격으로 최대 4번까지 다시 시도
+  // ---------------------------------------------------------------- P2P 연결 안정화 (PeerJS 1.5.4 + 안전 릴레이)
+  // 연결 경로는 두 가지다.
+  //  ① P2P(PeerJS · WebRTC): 같은 와이파이/일반 NAT에서는 가장 빠르고 브로커를 거치지 않는다.
+  //  ② 안전 릴레이(relay.js · MQTT over WSS 443 · AES-GCM): P2P가 안 되는 환경(CGNAT·대칭 NAT·AP 격리)에서도
+  //     WSS만 되면 반드시 이어지도록 만든 보조 경로. 게스트는 ①을 먼저 시도하고, 실패하면 자동으로 ②로 넘어간다.
+  // 호스트는 ①과 ②를 동시에 열어 두고, 게스트는 둘 중 먼저 이어지는 쪽으로 입장한다.
+  const RELAY_GAME = "bingo";
   const PEER_PING_INTERVAL_MS = 5000;
   const HOST_KEEPALIVE_MS = 5000;
-  const GUEST_JOIN_MAX_ATTEMPTS = 4;
-  const GUEST_JOIN_RETRY_DELAY_MS = 2000;
-  const GUEST_ATTEMPT_TIMEOUT_MS = 12000;
+  const HOST_PEER_MAX_ATTEMPTS = 3;
+  const HOST_PEER_OPEN_TIMEOUT_MS = 7000;
+  const GUEST_SIGNAL_MAX = 2;
+  const GUEST_SIGNAL_TIMEOUT_MS = 7000;
+  const GUEST_DIAL_MAX = 2;
+  const GUEST_DIAL_TIMEOUT_MS = 6500;
+  const GUEST_DIAL_RETRY_DELAY_MS = 1200;
+  const GUEST_RELAY_TIMEOUT_MS = 10000;
+  const GUEST_RELAY_MAX_ROUNDS = 3;
+  const GUEST_AUTO_RECONNECT_MAX = 3;
   const IN_APP_UA_RE = /KAKAOTALK|NAVER|FBAN|FBAV|Instagram|Line|wv/i;
 
   let hostHealthTimer = null;
   let hostWakeLock = null;
 
-  // PeerJS 1.5.4 기본 설정(구글 STUN + PeerJS TURN)은 그대로 살리고,
-  // 신뢰할 수 있는 STUN(Google·Cloudflare)을 앞에 보강한다. pingInterval은 1.5.4에서 지원 확인됨.
+  // 실제로 응답하는 STUN만 넣는다. (PeerJS 1.5.4 기본 설정의 TURN eu-0/us-0.turn.peerjs.com 은
+  //  2027-01 현재 DNS 조회 자체가 안 되는 죽은 주소라서 뺐다. 응답 없는 TURN을 넣으면 ICE 수집만 느려진다.)
   function buildPeerOptions() {
     const iceServers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
     ];
-    let defaults = [];
-    try {
-      const dc = window.peerjs && window.peerjs.util && window.peerjs.util.defaultConfig;
-      if (dc && Array.isArray(dc.iceServers)) defaults = dc.iceServers;
-    } catch (e) {}
-    if (!defaults.length) {
-      defaults = [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" },
-      ];
-    }
-    defaults.forEach(function (srv) {
-      if (!srv) return;
-      const urls = srv.urls || srv.url || "";
-      const list = Array.isArray(urls) ? urls : [urls];
-      const already = list.every(function (u) {
-        return iceServers.some(function (x) {
-          const xu = Array.isArray(x.urls) ? x.urls : [x.urls];
-          return xu.indexOf(u) >= 0;
-        });
-      });
-      if (!already) iceServers.push(srv);
-    });
     return {
       debug: 0,
       pingInterval: PEER_PING_INTERVAL_MS,
@@ -1316,7 +1303,6 @@
     requestHostWakeLock();
   }
 
-  // ---------------------------------------------------------------- host peer setup
   function noteHostNetIssue() {
     const now = Date.now();
     if (now - lastNetToast < 8000) return;
@@ -1324,24 +1310,326 @@
     showToast("연결 서버가 잠시 불안정해요. 자동으로 다시 연결할게요.");
   }
 
-  // 호스트 peer의 'connection' 처리만 담당한다.
-  // 'disconnected'/'error'는 tryNextHostPeer에서 peer당 딱 한 번만 등록한다(중복 등록 금지).
-  function wireHostPeer(peer) {
-    peer.on("connection", function (conn) {
-      if (!host) {
-        try { conn.close(); } catch (e) {}
+  function noteGuestNetIssue() {
+    const now = Date.now();
+    if (now - lastNetToast < 8000) return;
+    lastNetToast = now;
+    showToast("네트워크가 잠시 불안정해요. 자동으로 다시 연결할게요.");
+  }
+
+  // ---------------------------------------------------------------- 연결 진단 (단계별 상태)
+  function newStep(key, label, stateName, detail) {
+    return { key: key, label: label, state: stateName || "pending", detail: detail || "" };
+  }
+
+  function setStep(net, key, stateName, detail) {
+    if (!net || !Array.isArray(net.steps)) return;
+    for (let i = 0; i < net.steps.length; i++) {
+      if (net.steps[i].key === key) {
+        net.steps[i].state = stateName;
+        if (detail !== undefined) net.steps[i].detail = detail;
         return;
       }
-      host.conns.set(conn.peer, conn);
-      conn.on("data", function (msg) { onHostData(conn, msg); });
-      conn.on("close", function () { onHostConnClosed(conn); });
-      conn.on("error", function () { onHostConnClosed(conn); });
+    }
+  }
+
+  function diagStepsEl(steps) {
+    if (!Array.isArray(steps) || !steps.length) return null;
+    return el("ul", { class: "conn-steps" }, steps.map(function (s) {
+      const icon = s.state === "ok" ? "✅" : s.state === "fail" ? "❌" : s.state === "warn" ? "↩️" : s.state === "active" ? "⏳" : "•";
+      return el("li", { class: "conn-step conn-step--" + (s.state || "pending") }, [
+        el("span", { class: "conn-step-icon", "aria-hidden": "true", text: icon }),
+        el("span", { class: "conn-step-label", text: s.label }),
+        s.detail ? el("span", { class: "conn-step-detail", text: s.detail }) : null,
+      ]);
+    }));
+  }
+
+  function transportLabel(t) {
+    if (t === "both") return "P2P+릴레이";
+    if (t === "p2p") return "P2P";
+    if (t === "relay") return "릴레이";
+    return "";
+  }
+
+  function updateHostTransport(net) {
+    if (!net || net.role !== "host") return;
+    if (net.p2pReady && net.relayReady) net.transport = "both";
+    else if (net.p2pReady) net.transport = "p2p";
+    else if (net.relayReady) net.transport = "relay";
+    else net.transport = "";
+  }
+
+  // ---------------------------------------------------------------- host peer setup
+  // 호스트 쪽 연결(PeerJS DataConnection 이든 릴레이 RelayConn 이든) 공통 배선
+  function wireHostConn(conn) {
+    if (!host) {
+      try { conn.close(); } catch (e) {}
+      return;
+    }
+    host.conns.set(conn.peer, conn);
+    conn.on("data", function (msg) { onHostData(conn, msg); });
+    conn.on("close", function () { onHostConnClosed(conn); });
+    conn.on("error", function () { onHostConnClosed(conn); });
+    if (conn.transport !== "relay") attachHostIceWatch(conn);
+  }
+
+  function wireHostPeer(peer) {
+    peer.on("connection", function (conn) {
+      wireHostConn(conn);
     });
   }
 
-  function hostOpenRoom(payload) {
+  // 호스트 쪽 P2P 연결의 ICE가 'disconnected'로 오래 머물면 restartIce를 한 번 시도하고,
+  // 그래도 안 되면 연결을 닫아 게스트가 자동 재입장하도록 한다.
+  function attachHostIceWatch(conn) {
+    let pc = null;
+    try {
+      pc = conn && conn.peerConnection ? conn.peerConnection : null;
+    } catch (e) {}
+    if (!pc || typeof pc.addEventListener !== "function") return;
+    let timer = null;
+    let restarts = 0;
+    const onState = function () {
+      if (!host || host.conns.get(conn.peer) !== conn) return;
+      const ics = pc.iceConnectionState;
+      if (ics === "connected" || ics === "completed") {
+        if (timer) { clearTimeout(timer); timer = null; }
+        restarts = 0;
+        return;
+      }
+      if (ics !== "disconnected" && ics !== "failed") return;
+      if (timer) return;
+      timer = setTimeout(function () {
+        timer = null;
+        if (!host || host.conns.get(conn.peer) !== conn) return;
+        const now = pc.iceConnectionState;
+        if (now === "connected" || now === "completed") return;
+        if (restarts < 2 && typeof pc.restartIce === "function") {
+          restarts += 1;
+          try { pc.restartIce(); return; } catch (e) {}
+        }
+        try { conn.close(); } catch (e) {}
+      }, 3500);
+    };
+    try {
+      pc.addEventListener("iceconnectionstatechange", onState);
+    } catch (e) {}
+  }
+
+  // 호스트: 두 경로 중 하나라도 준비되면 방을 연다.
+  function markHostReady(net, kind) {
+    if (!net || state.net !== net || net.role !== "host") return;
+    if (kind === "relay") net.relayReady = true;
+    else if (kind === "p2p") net.p2pReady = true;
+    updateHostTransport(net);
+    if (net.status !== "connected") {
+      net.status = "connected";
+      if (net.slowTimer) { clearTimeout(net.slowTimer); net.slowTimer = null; }
+      if (state.connectingCode) state.connectingCode = "";
+      // hostBroadcast → applyView 가 state.room 과 view="room" 을 채우고 렌더까지 한다.
+      hostBroadcast();
+      showToast("방을 열었어요! 가족을 초대해 보세요.");
+    } else {
+      updateConnBadge();
+    }
+  }
+
+  function startHostRelay(net) {
+    const FR = window.FamilyRelay;
+    if (!FR || typeof FR.createHostSession !== "function") {
+      setStep(net, "relay", "fail", "릴레이 모듈 없음");
+      return;
+    }
+    setStep(net, "relay", "active", "연결 중…");
+    try {
+      net.relay = FR.createHostSession({
+        game: RELAY_GAME,
+        code: net.code,
+        onConn: function (conn) {
+          if (state.net !== net || !host) {
+            try { conn.close(); } catch (e) {}
+            return;
+          }
+          wireHostConn(conn);
+        },
+        onStatus: function (st) {
+          if (state.net !== net) return;
+          if (st.state === "ready") {
+            net.relayBroker = st.broker || "";
+            setStep(net, "relay", "ok", "연결됨" + (st.broker ? " (" + st.broker + ")" : ""));
+          } else if (st.state === "connecting") {
+            setStep(net, "relay", "active", "연결 중…");
+          } else if (st.state === "reconnecting") {
+            setStep(net, "relay", "warn", "다시 연결 중…");
+          }
+          if (state.view === "connecting") render();
+          else updateConnBadge();
+        },
+        onReady: function () {
+          markHostReady(net, "relay");
+        },
+        onDown: function () {
+          if (state.net === net && net.status === "connected") {
+            showToast("릴레이 연결이 잠시 끊겼어요. 자동으로 다시 연결할게요.");
+          }
+        },
+        onUp: function () {
+          if (state.net === net && net.status === "connected") {
+            updateConnBadge();
+          }
+        },
+      });
+    } catch (e) {
+      setStep(net, "relay", "fail", "릴레이를 시작하지 못했어요");
+    }
+  }
+
+  function startHostPeer(net, payload) {
+    if (!net || state.net !== net || net.role !== "host") return;
     if (typeof window.Peer !== "function") {
-      showToast("연결 모듈(PeerJS)을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.");
+      net.p2pFailed = true;
+      net.p2pError = "no-lib";
+      setStep(net, "p2p", net.relayReady ? "warn" : "fail", "연결 모듈 없음");
+      updateHostTransport(net);
+      if (state.view === "connecting") render();
+      return;
+    }
+    if (net.peerAttempts >= HOST_PEER_MAX_ATTEMPTS) {
+      net.p2pFailed = true;
+      net.p2pError = net.p2pError || "attempts";
+      setStep(net, "p2p", net.relayReady ? "warn" : "fail", net.relayReady ? "P2P 실패 · 릴레이로 연결됨" : "P2P 주소를 열지 못했어요");
+      updateHostTransport(net);
+      if (state.view === "connecting") render();
+      return;
+    }
+    net.peerAttempts += 1;
+    const code = net.code;
+
+    let peer;
+    try {
+      peer = new window.Peer(PEER_PREFIX + code, buildPeerOptions());
+    } catch (e) {
+      scheduleHostPeerRetry(net, payload, "create");
+      return;
+    }
+    net.peerPending = peer;
+    let abandoned = false;
+
+    const abandon = function () {
+      abandoned = true;
+      if (net.p2pOpenTimer) {
+        clearTimeout(net.p2pOpenTimer);
+        net.p2pOpenTimer = null;
+      }
+      if (net.peerPending === peer) net.peerPending = null;
+      try { peer.destroy(); } catch (e) {}
+    };
+
+    if (net.p2pOpenTimer) clearTimeout(net.p2pOpenTimer);
+    net.p2pOpenTimer = setTimeout(function () {
+      net.p2pOpenTimer = null;
+      if (abandoned || state.net !== net || net.peer === peer) return;
+      abandon();
+      scheduleHostPeerRetry(net, payload, "timeout");
+    }, HOST_PEER_OPEN_TIMEOUT_MS);
+
+    peer.on("open", function () {
+      if (state.net !== net) {
+        try { peer.destroy(); } catch (e) {}
+        return;
+      }
+      if (net.peer === peer) {
+        // peer.reconnect() 로 시그널링이 되살아나 다시 open이 온 경우 — 방과 기존 연결은 그대로 유지한다.
+        net.p2pReady = true;
+        setStep(net, "p2p", "ok", "직접 연결 준비됨");
+        updateHostTransport(net);
+        updateConnBadge();
+        return;
+      }
+      if (abandoned || net.peer) {
+        // 시간 초과로 버린 peer의 늦은 open, 또는 이미 다른 peer를 잡은 경우
+        try { peer.destroy(); } catch (e) {}
+        return;
+      }
+      abandoned = true; // 더 이상 타임아웃 대상이 아님
+      if (net.p2pOpenTimer) {
+        clearTimeout(net.p2pOpenTimer);
+        net.p2pOpenTimer = null;
+      }
+      if (net.peerPending === peer) net.peerPending = null;
+      net.peer = peer;
+      net.peerAttempts = 0;
+      net.reconnectTimer = null;
+      wireHostPeer(peer);
+      startHostHealthCheck(net);
+      requestHostWakeLock();
+      setStep(net, "p2p", "ok", "직접 연결 준비됨");
+      lastNetToast = 0;
+      markHostReady(net, "p2p");
+      hostBroadcast();
+    });
+
+    peer.on("error", function (err) {
+      const type = err && err.type ? err.type : "unknown";
+      if (state.net !== net) return;
+      if (net.peer !== peer) {
+        // 아직 열리기 전의 peer
+        if (abandoned) return;
+        abandon();
+        if (type === "unavailable-id") {
+          // 이 코드의 P2P 주소를 다른 방이 이미 쓰는 중 → 코드는 그대로 두고 P2P만 포기(릴레이로 계속)
+          net.p2pFailed = true;
+          net.p2pError = type;
+          setStep(net, "p2p", "warn", "P2P 주소가 사용 중이라 릴레이로 연결");
+          updateHostTransport(net);
+          if (state.view === "connecting") render();
+          else updateConnBadge();
+          return;
+        }
+        scheduleHostPeerRetry(net, payload, type);
+        return;
+      }
+      // 이미 열린 peer의 오류
+      if (type === "peer-unavailable") return;
+      if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed" || type === "unavailable-id") {
+        if (net.status === "connected") noteHostNetIssue();
+        scheduleHostReconnect(net, 1500);
+      } else {
+        console.warn("[bingo] host peer error", err);
+      }
+    });
+
+    peer.on("disconnected", function () {
+      if (peer.destroyed || state.net !== net) return;
+      if (net.peer !== peer) return;
+      scheduleHostReconnect(net, 1500);
+    });
+  }
+
+  function scheduleHostPeerRetry(net, payload, why) {
+    if (!net || state.net !== net || net.role !== "host" || net.p2pReady) return;
+    if (net.peerAttempts >= HOST_PEER_MAX_ATTEMPTS) {
+      net.p2pFailed = true;
+      net.p2pError = why || "attempts";
+      setStep(net, "p2p", net.relayReady ? "warn" : "fail", net.relayReady ? "P2P 실패 · 릴레이로 연결됨" : "P2P 연결 실패");
+      updateHostTransport(net);
+      if (state.view === "connecting") render();
+      return;
+    }
+    setStep(net, "p2p", "warn", "다시 시도 중… (" + (net.peerAttempts + 1) + "/" + HOST_PEER_MAX_ATTEMPTS + ")");
+    if (state.view === "connecting") render();
+    if (net.peerRetryTimer) clearTimeout(net.peerRetryTimer);
+    net.peerRetryTimer = setTimeout(function () {
+      net.peerRetryTimer = null;
+      if (state.net !== net || net.p2pReady) return;
+      startHostPeer(net, payload);
+    }, Math.min(1200 * net.peerAttempts, 4000));
+  }
+
+  function hostOpenRoom(payload) {
+    if (typeof window.Peer !== "function" && !(window.FamilyRelay && window.FamilyRelay.createHostSession)) {
+      showToast("연결 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.");
       return;
     }
     payload = payload || {};
@@ -1361,117 +1649,53 @@
     cleanupNet();
     state.inviteCode = null;
 
-    state.net = {
+    const code = String(1000 + Math.floor(Math.random() * 9000));
+    const net = {
       role: "host",
       status: "connecting",
-      code: null,
+      code: code,
       peer: null,
+      peerPending: null,
+      relay: null,
+      relayReady: false,
+      relayBroker: "",
+      p2pReady: false,
+      p2pFailed: false,
+      p2pError: "",
+      transport: "",
       conns: new Map(),
       byPeer: new Map(),
       seqByPid: new Map(),
-      attempts: 0,
+      attempts: 1,
+      peerAttempts: 0,
       createdAt: Date.now(),
+      reconnectTimer: null,
+      peerRetryTimer: null,
+      p2pOpenTimer: null,
+      slowTimer: null,
+      steps: [
+        newStep("relay", "안전 릴레이 연결", "active", "연결 중…"),
+        newStep("p2p", "P2P 직접 연결", "active", "주소 준비 중…"),
+      ],
     };
+    state.net = net;
+    createHostRoom(code, payload);
     state.view = "connecting";
     state.connectingMsg = "빙고방을 여는 중이에요…";
-    state.connectingCode = "";
+    state.connectingCode = code;
     render();
-    tryNextHostPeer(payload);
-  }
 
-  function tryNextHostPeer(payload) {
-    const net = state.net;
-    if (!net || net.role !== "host") return;
-    if (net.attempts >= 25) {
-      cleanupNet();
-      state.view = "lobby";
-      state.room = null;
-      render();
-      showToast("빈 방 코드를 찾지 못했어요. 잠시 후 다시 시도해 주세요.");
-      return;
-    }
-    net.attempts += 1;
-    const code = String(1000 + Math.floor(Math.random() * 9000));
+    // 8초가 지나도 아무 경로도 열리지 않으면 진단 표시를 솔직하게 실패로 바꾼다. (뒤에서 계속 재시도는 함)
+    net.slowTimer = setTimeout(function () {
+      net.slowTimer = null;
+      if (state.net !== net || net.status === "connected") return;
+      if (!net.relayReady) setStep(net, "relay", "fail", "응답 없음 · 인터넷 연결 확인");
+      if (!net.p2pReady && !net.peer) setStep(net, "p2p", "fail", net.p2pError === "unavailable-id" ? "P2P 주소 사용 중" : "응답 없음");
+      if (state.view === "connecting") render();
+    }, 8000);
 
-    let peer;
-    try {
-      peer = new window.Peer(PEER_PREFIX + code, buildPeerOptions());
-    } catch (e) {
-      cleanupNet();
-      state.view = "lobby";
-      render();
-      showToast("방을 열지 못했어요. 인터넷 연결을 확인해 주세요.");
-      return;
-    }
-
-    let settled = false;
-    const openTimer = setTimeout(function () {
-      if (settled) return;
-      settled = true;
-      try { peer.destroy(); } catch (e) {}
-      if (state.net === net) tryNextHostPeer(payload);
-    }, 15000);
-
-    peer.on("open", function () {
-      // 다른 방으로 바뀌었거나, 시간 초과로 버린 peer의 늦은 open이면 정리
-      if (state.net !== net || (net.peer && net.peer !== peer) || (settled && net.peer !== peer)) {
-        if (!settled) {
-          settled = true;
-          clearTimeout(openTimer);
-        }
-        try { peer.destroy(); } catch (e) {}
-        return;
-      }
-      if (settled) {
-        // peer.reconnect()로 시그널링이 되살아나 다시 open이 온 경우 — 방은 그대로 유지한다.
-        return;
-      }
-      settled = true;
-      clearTimeout(openTimer);
-      net.peer = peer;
-      net.code = code;
-      net.status = "connected";
-      net.attempts = 0;
-      net.reconnectTimer = null;
-      createHostRoom(code, payload);
-      wireHostPeer(peer);
-      startHostHealthCheck(net);
-      requestHostWakeLock();
-      lastNetToast = 0;
-      hostBroadcast();
-    });
-
-    peer.on("error", function (err) {
-      const type = err && err.type ? err.type : "unknown";
-      if (!settled) {
-        settled = true;
-        clearTimeout(openTimer);
-        try { peer.destroy(); } catch (e) {}
-        if (state.net !== net) return;
-        if (type === "unavailable-id") {
-          tryNextHostPeer(payload);
-          return;
-        }
-        cleanupNet();
-        state.view = "lobby";
-        state.room = null;
-        render();
-        showToast("방을 열지 못했어요 (" + type + "). 인터넷 연결을 확인해 주세요.");
-        return;
-      }
-      if (state.net !== net) return;
-      if (type === "peer-unavailable") return;
-      if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
-        if (net.status === "connected") noteHostNetIssue();
-      } else {
-        console.warn("[bingo] host peer error", err);
-      }
-    });
-
-    peer.on("disconnected", function () {
-      if (peer.destroyed || state.net !== net) return;
-      scheduleHostReconnect(net, 1500);
-    });
+    startHostRelay(net);
+    startHostPeer(net, payload);
   }
 
   // 호스트 방을 닫는다. notifyMsg가 있으면 참가자에게 이유를 알려 준다.
@@ -1483,9 +1707,23 @@
     stopHeartbeat();
     stopHostHealthCheck();
     releaseHostWakeLock();
-    if (oldNet && oldNet.reconnectTimer) {
-      clearTimeout(oldNet.reconnectTimer);
-      oldNet.reconnectTimer = null;
+    if (oldNet) {
+      if (oldNet.reconnectTimer) {
+        clearTimeout(oldNet.reconnectTimer);
+        oldNet.reconnectTimer = null;
+      }
+      if (oldNet.peerRetryTimer) {
+        clearTimeout(oldNet.peerRetryTimer);
+        oldNet.peerRetryTimer = null;
+      }
+      if (oldNet.p2pOpenTimer) {
+        clearTimeout(oldNet.p2pOpenTimer);
+        oldNet.p2pOpenTimer = null;
+      }
+      if (oldNet.slowTimer) {
+        clearTimeout(oldNet.slowTimer);
+        oldNet.slowTimer = null;
+      }
     }
     if (oldHost) {
       if (notifyMsg) {
@@ -1498,16 +1736,25 @@
         try {
           if (oldNet && oldNet.peer && !oldNet.peer.destroyed) oldNet.peer.destroy();
         } catch (e) {}
-      }, 350);
+        // 'closed' 안내가 릴레이로 빠져나갈 시간을 준 뒤 릴레이 연결을 정리한다.
+        if (oldNet && oldNet.relay) {
+          try { oldNet.relay.stop(); } catch (e) {}
+          oldNet.relay = null;
+        }
+      }, 450);
     } else if (oldNet) {
       try {
         if (oldNet.peer && !oldNet.peer.destroyed) oldNet.peer.destroy();
       } catch (e) {}
+      if (oldNet.relay) {
+        try { oldNet.relay.stop(); } catch (e) {}
+        oldNet.relay = null;
+      }
     }
   }
 
   // ========================================================================
-  //  GUEST (참가자 · PeerJS)
+  //  GUEST (참가자 · PeerJS + 안전 릴레이 폴백)
   // ========================================================================
   function startHeartbeat(net) {
     stopHeartbeat();
@@ -1546,6 +1793,18 @@
     if (net.retryTimer) { clearTimeout(net.retryTimer); net.retryTimer = null; }
     if (net.attemptTimer) { clearTimeout(net.attemptTimer); net.attemptTimer = null; }
     if (net.reconnectTimer) { clearTimeout(net.reconnectTimer); net.reconnectTimer = null; }
+    if (net.autoReconnectTimer) { clearTimeout(net.autoReconnectTimer); net.autoReconnectTimer = null; }
+    if (net.peerRetryTimer) { clearTimeout(net.peerRetryTimer); net.peerRetryTimer = null; }
+    if (net.p2pOpenTimer) { clearTimeout(net.p2pOpenTimer); net.p2pOpenTimer = null; }
+    if (net.slowTimer) { clearTimeout(net.slowTimer); net.slowTimer = null; }
+    if (net.relayLink) {
+      try { net.relayLink.dispose(); } catch (e) {}
+      net.relayLink = null;
+    }
+    if (net.relay) {
+      try { net.relay.stop(); } catch (e) {}
+      net.relay = null;
+    }
     try { if (net.conn) net.conn.close(); } catch (e) {}
     try { if (net.peer && !net.peer.destroyed) net.peer.destroy(); } catch (e) {}
     if (net.conns && typeof net.conns.forEach === "function") {
@@ -1563,22 +1822,53 @@
     showToast(message);
   }
 
-  function onHostLost(net, message) {
+  function onHostLost(net, message, opts) {
     if (state.net !== net || net.status === "host-lost") return;
+    opts = opts || {};
     net.status = "host-lost";
     net.lostMessage = message || "호스트와의 연결이 끊겼어요. 호스트가 화면을 닫았거나 연결이 불안정할 수 있어요.";
     stopHeartbeat();
     try { if (net.conn) net.conn.close(); } catch (e) {}
+    if (net.relayLink) {
+      try { net.relayLink.dispose(); } catch (e) {}
+      net.relayLink = null;
+    }
     try { if (net.peer && !net.peer.destroyed) net.peer.destroy(); } catch (e) {}
     net.conn = null;
     net.peer = null;
+    net.noAutoReconnect = !!opts.noAuto;
     render();
+    if (!net.noAutoReconnect) scheduleGuestAutoReconnect(net);
+  }
+
+  // 호스트가 사라졌을 때 자동으로 몇 번 다시 붙어 본다. (수동 [🔄 다시 연결] 버튼도 그대로 남는다)
+  function scheduleGuestAutoReconnect(net) {
+    if (!net || state.net !== net || net.status !== "host-lost" || net.noAutoReconnect) return;
+    if (net.autoReconnectTimer) return;
+    const attempt = (net.autoReconnectCount || 0) + 1;
+    if (attempt > GUEST_AUTO_RECONNECT_MAX) {
+      net.autoReconnectActive = false;
+      render();
+      return;
+    }
+    net.autoReconnectCount = attempt;
+    net.autoReconnectActive = true;
+    net.autoReconnectTimer = setTimeout(function () {
+      net.autoReconnectTimer = null;
+      if (state.net !== net || net.status !== "host-lost") return;
+      if (!net.code) return;
+      guestConnect(net.code, { reconnect: true });
+    }, Math.min(1200 * attempt, 4000));
   }
 
   function onGuestConnClosed(net) {
     if (state.net !== net || net.leaving) return;
     if (!net.joined) {
       // 입장이 끝나기 전에 연결이 닫힘 (호스트가 방을 막 닫았거나 연결을 거부한 경우)
+      if (net.onJoinConnClosed) {
+        net.onJoinConnClosed();
+        return;
+      }
       guestJoinFailed(net, "방에 연결하지 못했어요. 호스트가 방을 닫았거나 연결이 끊겼어요.");
       return;
     }
@@ -1623,8 +1913,46 @@
     }
 
     if (msg.t === "closed") {
-      onHostLost(net, msg.message || "호스트가 빙고방을 닫았어요.");
+      onHostLost(net, msg.message || "호스트가 빙고방을 닫았어요.", { noAuto: true });
     }
+  }
+
+  // 게스트 P2P 연결이 살아 있는지 감시한다. 'disconnected'가 이어지면 restartIce 후, 그래도 안 되면 자동 재연결.
+  function attachGuestIceWatch(net, conn) {
+    let pc = null;
+    try {
+      pc = conn && conn.peerConnection ? conn.peerConnection : null;
+    } catch (e) {}
+    if (!pc || typeof pc.addEventListener !== "function") return;
+    let timer = null;
+    let restarts = 0;
+    const onState = function () {
+      if (state.net !== net || net.conn !== conn || !net.joined) return;
+      const ics = pc.iceConnectionState;
+      if (ics === "connected" || ics === "completed") {
+        if (timer) { clearTimeout(timer); timer = null; }
+        restarts = 0;
+        return;
+      }
+      if (ics !== "disconnected" && ics !== "failed") return;
+      if (timer) return;
+      timer = setTimeout(function () {
+        timer = null;
+        if (state.net !== net || net.conn !== conn || !net.joined) return;
+        const now = pc.iceConnectionState;
+        if (now === "connected" || now === "completed") return;
+        if (restarts < 2 && typeof pc.restartIce === "function") {
+          restarts += 1;
+          try { pc.restartIce(); return; } catch (e) {}
+        }
+        if (net.status === "connected") {
+          onHostLost(net, "P2P 연결이 끊겨 다시 연결하고 있어요…");
+        }
+      }, 3500);
+    };
+    try {
+      pc.addEventListener("iceconnectionstatechange", onState);
+    } catch (e) {}
   }
 
   function guestConnect(code, opts) {
@@ -1635,8 +1963,10 @@
       return;
     }
     if (!ensureProfile()) return;
-    if (typeof window.Peer !== "function") {
-      showToast("연결 모듈(PeerJS)을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.");
+    const hasPeer = typeof window.Peer === "function";
+    const hasRelay = !!(window.FamilyRelay && typeof window.FamilyRelay.createGuestLink === "function");
+    if (!hasPeer && !hasRelay) {
+      showToast("연결 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.");
       return;
     }
     if (state.net && state.net.role === "host") closeHostRoom(null);
@@ -1649,6 +1979,7 @@
       code: cleanCode,
       peer: null,
       conn: null,
+      transport: "",
       seq: 0,
       lastSeq: 0,
       pending: 0,
@@ -1657,10 +1988,16 @@
       reconnecting: !!opts.reconnect,
       lastPongAt: Date.now(),
       lostMessage: "",
-      attempt: 1, // 현재 입장 시도 번호(첫 시도 = 1)
-      maxAttempts: GUEST_JOIN_MAX_ATTEMPTS,
-      retryTimer: null,
-      attemptTimer: null,
+      relayLink: null,
+      relayRounds: 0,
+      autoReconnectTimer: null,
+      autoReconnectCount: 0,
+      autoReconnectActive: false,
+      steps: [
+        newStep("signal", "시그널링 서버(PeerJS)", hasPeer ? "active" : "warn", hasPeer ? "연결 중…" : "건너뜀"),
+        newStep("dial", "P2P 직접 연결", hasPeer ? "pending" : "pending", hasPeer ? "" : "건너뜀"),
+        newStep("relay", "안전 릴레이", "pending", "P2P가 안 되면 자동으로 연결"),
+      ],
     };
     state.net = net;
 
@@ -1671,101 +2008,253 @@
     state.connectingCode = cleanCode;
     render();
 
-    let peer;
-    try {
-      peer = new window.Peer(undefined, buildPeerOptions());
-    } catch (e) {
-      guestJoinFailed(net, "연결을 시작하지 못했어요.");
-      return;
-    }
-    net.peer = peer;
-
-    let joinedDone = false;
-    let finalFailed = false;
+    let done = false; // 입장 성공 또는 최종 실패
+    let peer = null;
     let currentConn = null;
+    let relayLink = null;
+    let signalTimer = null;
+    let signalRetryTimer = null;
+    let dialTimer = null;
+    let relayTimer = null;
+    let relayRound = 0;
+    let signalTries = 0;
+    let dialAttempts = 0;
 
-    const clearAttemptTimer = function () {
-      if (net.attemptTimer) {
-        clearTimeout(net.attemptTimer);
-        net.attemptTimer = null;
+    const ui = function () {
+      if (state.net === net && state.view === "connecting") render();
+      else if (state.net === net) updateConnBadge();
+    };
+
+    const clearTimers = function (which) {
+      if (which.signal && signalTimer) { clearTimeout(signalTimer); signalTimer = null; }
+      if (which.signalRetry && signalRetryTimer) { clearTimeout(signalRetryTimer); signalRetryTimer = null; }
+      if (which.dial && dialTimer) { clearTimeout(dialTimer); dialTimer = null; }
+      if (which.relay && relayTimer) { clearTimeout(relayTimer); relayTimer = null; }
+    };
+
+    const stopP2P = function () {
+      clearTimers({ signal: true, signalRetry: true, dial: true });
+      const conn = currentConn && currentConn !== relayLink ? currentConn : null;
+      if (conn) {
+        currentConn = null;
+        if (net.conn === conn) net.conn = null;
+        try { conn.close(); } catch (e) {}
+      }
+      const p = peer;
+      peer = null;
+      if (p) { try { if (!p.destroyed) p.destroy(); } catch (e) {} }
+      if (net.peer) net.peer = null;
+    };
+
+    const cleanupAll = function () {
+      stopP2P();
+      clearTimers({ relay: true });
+      if (relayLink) {
+        try { relayLink.dispose(); } catch (e) {}
+        relayLink = null;
+      }
+      net.relayLink = null;
+      if (currentConn && currentConn !== net.conn) {
+        try { currentConn.dispose ? currentConn.dispose() : currentConn.close(); } catch (e) {}
       }
     };
-    const clearRetryTimer = function () {
-      if (net.retryTimer) {
-        clearTimeout(net.retryTimer);
-        net.retryTimer = null;
-      }
-    };
 
-    // 최종 실패(재시도 모두 소진 등): 연결을 정리하고 로비로 돌려보낸다.
-    const failJoin = function (message) {
-      if (finalFailed || joinedDone) return;
-      finalFailed = true;
-      clearAttemptTimer();
-      clearRetryTimer();
-      if (state.net !== net) {
-        try { if (!peer.destroyed) peer.destroy(); } catch (e) {}
-        return;
-      }
+    const finalFail = function (message) {
+      if (done || net.joined) return;
+      done = true;
+      cleanupAll();
+      if (state.net !== net) return;
       guestJoinFailed(net, message);
     };
 
-    const dropAttemptConn = function () {
-      const c = currentConn;
-      currentConn = null;
-      if (net.conn === c) net.conn = null;
-      if (c) {
-        try { c.close(); } catch (e) {}
+    const onJoined = function (conn) {
+      if (done) return;
+      done = true;
+      clearTimers({ signal: true, signalRetry: true, dial: true, relay: true });
+      const isRelay = conn === relayLink || conn.transport === "relay";
+      net.transport = isRelay ? "relay" : "p2p";
+      net.conn = conn;
+      currentConn = conn;
+      net.autoReconnectCount = 0;
+      if (isRelay) {
+        setStep(net, "relay", "ok", "연결됨");
+        if (relayLink !== conn) {
+          try { if (relayLink) relayLink.dispose(); } catch (e) {}
+          relayLink = null;
+          net.relayLink = null;
+        }
+        stopP2P();
+      } else {
+        setStep(net, "dial", "ok", "연결됨");
+        setStep(net, "relay", "pending", "P2P로 연결되어 사용 안 함");
+        if (relayLink) {
+          try { relayLink.dispose(); } catch (e) {}
+          relayLink = null;
+          net.relayLink = null;
+        }
+        attachGuestIceWatch(net, conn);
       }
+      updateConnBadge();
     };
 
-    // 한 번의 입장 시도가 실패(peer-unavailable/무응답)했을 때:
-    // 2초 뒤 같은 peer로 다시 호스트에게 연결을 시도한다. 최대 4번(첫 시도 포함).
-    const retryOrFail = function () {
-      if (finalFailed || joinedDone || state.net !== net || net.joined) return;
-      clearAttemptTimer();
-      dropAttemptConn();
-      if (net.attempt >= GUEST_JOIN_MAX_ATTEMPTS) {
-        failJoin(
-          "그 코드의 방을 찾지 못했어요. ① 호스트가 지금 빙고 화면을 켜 두고 있는지, ② 카카오톡/인앱 브라우저 대신 Chrome·Safari로 열었는지 확인해 주세요."
+    // ---------------- ② 안전 릴레이 (폴백)
+    const startRelayRound = function (why) {
+      if (done || net.joined || state.net !== net) return;
+      const FR = window.FamilyRelay;
+      if (!FR || typeof FR.createGuestLink !== "function") {
+        setStep(net, "relay", "fail", "릴레이 모듈 없음");
+        finalFail("방 " + cleanCode + "에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.");
+        return;
+      }
+      relayRound += 1;
+      net.relayRounds = relayRound;
+      if (relayRound > GUEST_RELAY_MAX_ROUNDS) {
+        setStep(net, "relay", "fail", "연결 실패");
+        finalFail(
+          "방 " + cleanCode + "에 연결하지 못했어요. ① 호스트가 지금 빙고 화면을 켜 두었는지, ② 인터넷 연결이 좋은지 확인해 주세요. 잠시 뒤 다시 시도해도 돼요."
         );
         return;
       }
-      net.attempt += 1;
-      state.connectingMsg =
-        "방을 찾는 중이에요… (" + net.attempt + "/" + GUEST_JOIN_MAX_ATTEMPTS + ") · 호스트 화면을 열어 주세요";
-      render();
-      clearRetryTimer();
-      net.retryTimer = setTimeout(function () {
-        net.retryTimer = null;
-        if (finalFailed || joinedDone || state.net !== net || net.joined) return;
-        openAttempt();
-      }, GUEST_JOIN_RETRY_DELAY_MS);
+      if (relayLink) {
+        try { relayLink.dispose(); } catch (e) {}
+        relayLink = null;
+        net.relayLink = null;
+      }
+      setStep(net, "relay", "active", relayRound > 1 ? "다시 연결 중… (" + relayRound + "/" + GUEST_RELAY_MAX_ROUNDS + ")" : "연결 중…");
+      ui();
+
+      let link = null;
+      link = FR.createGuestLink({
+        game: RELAY_GAME,
+        code: cleanCode,
+        brokerOffset: relayRound - 1,
+        autoOpen: false,
+        onStatus: function (st) {
+          if (state.net !== net || net.joined || currentConn !== link) return;
+          if (st.state === "connecting") {
+            setStep(net, "relay", "active", "연결 중…");
+          } else if (st.state === "reconnecting") {
+            setStep(net, "relay", "active", "다시 연결 중…");
+          } else if (st.state === "ready") {
+            setStep(net, "relay", "active", "입장 중…" + (st.broker ? " (" + st.broker + ")" : ""));
+            net.autoReconnectCount = 0;
+          }
+          ui();
+        },
+      });
+      relayLink = link;
+      net.relayLink = link;
+      currentConn = link;
+      net.conn = link;
+
+      link.on("open", function () {
+        if (state.net !== net || net.joined || currentConn !== link) return;
+        try {
+          link.send({
+            t: "action",
+            a: "join",
+            seq: 0,
+            name: state.profile.name.trim(),
+            emoji: state.profile.emoji || "⭐",
+            pid: storedPid || "",
+          });
+        } catch (e) {}
+      });
+      link.on("data", function (msg) {
+        if (state.net !== net || currentConn !== link) return;
+        clearTimers({ relay: true });
+        net.transport = "relay";
+        onGuestData(net, msg, finalFail);
+        if (net.joined) onJoined(link);
+      });
+      link.on("close", function () {
+        if (state.net !== net || currentConn !== link) return;
+        if (!net.joined) {
+          clearTimers({ relay: true });
+          if (currentConn === link) { currentConn = null; net.conn = null; }
+          startRelayRound("close");
+        } else {
+          onGuestConnClosed(net);
+        }
+      });
+
+      link.start().then(function () {
+        if (state.net !== net || net.joined || currentConn !== link) return;
+        link.activate();
+        clearTimers({ relay: true });
+        relayTimer = setTimeout(function () {
+          relayTimer = null;
+          if (state.net !== net || net.joined || currentConn !== link) return;
+          try { link.dispose(); } catch (e) {}
+          if (relayLink === link) relayLink = null;
+          if (currentConn === link) { currentConn = null; net.conn = null; }
+          startRelayRound("timeout");
+        }, GUEST_RELAY_TIMEOUT_MS);
+      });
     };
 
-    // 현재 peer로 호스트 ID에 새 데이터 연결을 연다. (peer가 open 상태일 때 호출)
-    const openAttempt = function () {
-      if (finalFailed || joinedDone || state.net !== net || net.joined) return;
-      if (!peer || peer.destroyed) return;
+    const fallBackToRelay = function (why) {
+      if (done || net.joined || state.net !== net) return;
+      stopP2P();
+      if (currentConn && currentConn !== relayLink) {
+        try { currentConn.close(); } catch (e) {}
+      }
+      currentConn = null;
+      net.conn = null;
+      startRelayRound(why);
+    };
+
+    // ---------------- ① P2P (PeerJS)
+    const handleDialFailure = function (conn, why) {
+      if (done || net.joined || state.net !== net) return;
+      clearTimers({ dial: true });
+      if (currentConn === conn) { currentConn = null; net.conn = null; }
+      try { if (conn) conn.close(); } catch (e) {}
+      if (why === "peer-unavailable" && dialAttempts < GUEST_DIAL_MAX && peer && !peer.destroyed) {
+        setStep(net, "dial", "warn", "다시 찾는 중… (" + (dialAttempts + 1) + "/" + GUEST_DIAL_MAX + ")");
+        ui();
+        signalRetryTimer = setTimeout(function () {
+          signalRetryTimer = null;
+          if (done || net.joined || state.net !== net) return;
+          dialP2P(peer);
+        }, GUEST_DIAL_RETRY_DELAY_MS);
+        return;
+      }
+      let detail = "P2P 직접 연결 실패";
+      if (why === "peer-unavailable") detail = "P2P로 방을 찾지 못함";
+      else if (why === "timeout") detail = "P2P 응답 시간 초과";
+      else if (why && why.indexOf("ice") === 0) detail = "P2P 직접 연결 불가";
+      setStep(net, "dial", "fail", detail);
+      ui();
+      fallBackToRelay(why);
+    };
+
+    const dialP2P = function (p) {
+      if (done || net.joined || state.net !== net || peer !== p) return;
+      dialAttempts += 1;
+      setStep(net, "dial", "active", dialAttempts > 1 ? "다시 시도 중… (" + dialAttempts + "/" + GUEST_DIAL_MAX + ")" : "방 찾는 중…");
+      ui();
       let conn;
       try {
-        conn = peer.connect(PEER_PREFIX + cleanCode, { reliable: true });
+        conn = p.connect(PEER_PREFIX + cleanCode, { reliable: true });
       } catch (e) {
-        retryOrFail();
+        handleDialFailure(null, "connect-error");
         return;
       }
       currentConn = conn;
       net.conn = conn;
-      clearAttemptTimer();
-      net.attemptTimer = setTimeout(function () {
-        net.attemptTimer = null;
-        if (finalFailed || joinedDone || state.net !== net || net.joined) return;
-        if (currentConn !== conn) return;
-        retryOrFail();
-      }, GUEST_ATTEMPT_TIMEOUT_MS);
+      clearTimers({ dial: true });
+      dialTimer = setTimeout(function () {
+        dialTimer = null;
+        if (state.net !== net || net.joined || currentConn !== conn) return;
+        handleDialFailure(conn, "timeout");
+      }, GUEST_DIAL_TIMEOUT_MS);
 
       conn.on("open", function () {
-        if (currentConn !== conn || state.net !== net) return;
+        if (state.net !== net || currentConn !== conn || net.joined) return;
+        clearTimers({ dial: true });
+        setStep(net, "dial", "ok", "연결됨 · 입장 중…");
+        ui();
         try {
           conn.send({
             t: "action",
@@ -1775,66 +2264,132 @@
             emoji: state.profile.emoji || "⭐",
             pid: storedPid || "",
           });
-        } catch (e) {
-          retryOrFail();
-        }
+        } catch (e) {}
       });
       conn.on("data", function (msg) {
-        if (currentConn !== conn || state.net !== net) return;
-        clearAttemptTimer();
-        onGuestData(net, msg, failJoin);
-        if (net.joined) {
-          joinedDone = true;
-          clearRetryTimer();
-        }
+        if (state.net !== net || currentConn !== conn) return;
+        clearTimers({ dial: true });
+        net.transport = "p2p";
+        onGuestData(net, msg, finalFail);
+        if (net.joined) onJoined(conn);
       });
       conn.on("close", function () {
-        if (currentConn !== conn) return;
-        onGuestConnClosed(net);
+        if (state.net !== net || currentConn !== conn) return;
+        if (!net.joined) {
+          handleDialFailure(conn, "closed");
+        } else {
+          onGuestConnClosed(net);
+        }
       });
-      conn.on("error", function () { /* close 이벤트로 처리 */ });
+      conn.on("error", function () {
+        // PeerJS 1.5.4는 ICE failed 시 negotiation-failed 오류를 내고 close() 한다 → close 핸들러에서 처리
+      });
       conn.on("iceStateChanged", function (s) {
-        if (currentConn !== conn) return;
-        if (s === "failed" || s === "closed") onGuestConnClosed(net);
+        if (state.net !== net || currentConn !== conn || net.joined) return;
+        if (s === "failed" || s === "closed") handleDialFailure(conn, "ice-" + s);
       });
     };
 
-    peer.on("open", function () {
-      if (state.net !== net || finalFailed || joinedDone || net.joined) {
-        if (state.net !== net) {
-          try { peer.destroy(); } catch (e) {}
-        }
+    const scheduleSignalRetry = function (why) {
+      if (done || net.joined || state.net !== net) return;
+      if (signalTries >= GUEST_SIGNAL_MAX) {
+        setStep(net, "signal", "fail", "시그널링 실패");
+        ui();
+        fallBackToRelay(why);
         return;
       }
-      // 재연결 후 다시 open이 와도 이미 시도 중이면 중복 연결하지 않는다.
-      if (currentConn || net.retryTimer) return;
-      openAttempt();
-    });
+      setStep(net, "signal", "warn", "다시 시도 중… (" + signalTries + "/" + GUEST_SIGNAL_MAX + ")");
+      ui();
+      clearTimers({ signalRetry: true });
+      signalRetryTimer = setTimeout(function () {
+        signalRetryTimer = null;
+        if (done || net.joined || state.net !== net) return;
+        startP2P();
+      }, 1000 * signalTries);
+    };
 
-    peer.on("error", function (err) {
-      const type = err && err.type ? err.type : "unknown";
-      if (state.net !== net) return;
-      if (!net.joined && !joinedDone && !finalFailed) {
-        if (type === "peer-unavailable") {
-          retryOrFail();
-        } else if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
-          failJoin("연결 서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.");
-        } else {
-          failJoin("방에 연결하지 못했어요 (" + type + ")");
-        }
-      } else if (type !== "peer-unavailable") {
-        console.warn("[bingo] guest peer error", err);
+    const startP2P = function () {
+      if (done || net.joined || state.net !== net) return;
+      if (!hasPeer) {
+        setStep(net, "signal", "warn", "건너뜀");
+        setStep(net, "dial", "warn", "건너뜀");
+        ui();
+        fallBackToRelay("no-lib");
+        return;
       }
-    });
+      signalTries += 1;
+      setStep(net, "signal", "active", signalTries > 1 ? "다시 연결 중… (" + signalTries + "/" + GUEST_SIGNAL_MAX + ")" : "연결 중…");
+      ui();
+      let p;
+      try {
+        p = new window.Peer(undefined, buildPeerOptions());
+      } catch (e) {
+        scheduleSignalRetry("create");
+        return;
+      }
+      peer = p;
+      net.peer = p;
+      let opened = false;
+      clearTimers({ signal: true });
+      signalTimer = setTimeout(function () {
+        signalTimer = null;
+        if (opened || state.net !== net || net.joined || peer !== p) return;
+        try { if (!p.destroyed) p.destroy(); } catch (e) {}
+        if (peer === p) peer = null;
+        if (net.peer === p) net.peer = null;
+        scheduleSignalRetry("timeout");
+      }, GUEST_SIGNAL_TIMEOUT_MS);
 
-    peer.on("disconnected", function () {
-      if (peer.destroyed || state.net !== net) return;
-      setTimeout(function () {
-        try {
-          if (state.net === net && !peer.destroyed && peer.disconnected) peer.reconnect();
-        } catch (e) {}
-      }, 1500);
-    });
+      p.on("open", function () {
+        if (state.net !== net || net.joined) {
+          try { p.destroy(); } catch (e) {}
+          return;
+        }
+        if (peer !== p) return;
+        clearTimers({ signal: true });
+        if (opened) return; // reconnect 후 다시 open — 이미 연결 시도 중이면 무시
+        opened = true;
+        setStep(net, "signal", "ok", "연결됨");
+        ui();
+        dialAttempts = 0;
+        dialP2P(p);
+      });
+
+      p.on("error", function (err) {
+        const type = err && err.type ? err.type : "unknown";
+        if (state.net !== net || peer !== p) return;
+        if (type === "peer-unavailable") {
+          if (opened && currentConn && !net.joined) handleDialFailure(currentConn, "peer-unavailable");
+          return;
+        }
+        if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
+          noteGuestNetIssue();
+          if (!opened) {
+            // 시그널링이 열리기 전에 실패 (socket-error 는 peer를 destroy 한다)
+            clearTimers({ signal: true });
+            try { if (!p.destroyed) p.destroy(); } catch (e) {}
+            if (peer === p) peer = null;
+            if (net.peer === p) net.peer = null;
+            scheduleSignalRetry(type);
+          }
+          return;
+        }
+        console.warn("[bingo] guest peer error", err);
+      });
+
+      p.on("disconnected", function () {
+        if (state.net !== net || peer !== p || p.destroyed) return;
+        if (!opened) return; // 첫 open 전이면 signalTimer가 처리
+        setTimeout(function () {
+          if (state.net !== net || peer !== p || p.destroyed || net.joined) return;
+          if (!p.disconnected) return;
+          try { p.reconnect(); } catch (e) {}
+        }, 1200);
+      });
+    };
+
+    if (hasPeer) startP2P();
+    else fallBackToRelay("no-lib");
   }
 
   function guestSend(action) {
@@ -2035,7 +2590,8 @@
     if (net && net.role === "host") {
       if (net.status === "connected" && host) {
         cls = "ok";
-        text = "🟢 연결됨 · " + host.room.players.length + "/" + MAX_PLAYERS + "명";
+        const tl = transportLabel(net.transport);
+        text = "🟢 연결됨 · " + host.room.players.length + "/" + MAX_PLAYERS + "명" + (tl ? " · " + tl : "");
       } else if (net.status === "connecting") {
         cls = "wait";
         text = "🟡 연결 중…";
@@ -2043,33 +2599,56 @@
     } else if (net && net.role === "guest") {
       if (net.status === "connected") {
         cls = "ok";
-        text = "🟢 연결됨";
+        const tl = transportLabel(net.transport);
+        text = "🟢 연결됨" + (tl ? " · " + tl : "");
       } else if (net.status === "connecting") {
         cls = "wait";
         text = "🟡 연결 중…";
       } else if (net.status === "host-lost") {
         cls = "bad";
-        text = "🔴 호스트 연결 끊김";
+        text = net.autoReconnectTimer || net.autoReconnectActive ? "🟠 다시 연결 중…" : "🔴 호스트 연결 끊김";
       }
     }
     if (!text) {
       connBadgeEl.className = "conn-badge hidden";
       connBadgeEl.textContent = "";
+      connBadgeEl.title = "";
     } else {
       connBadgeEl.className = "conn-badge " + cls;
       connBadgeEl.textContent = text;
+      connBadgeEl.title =
+        net && net.transport === "relay"
+          ? "안전 릴레이(WSS)로 연결되어 있어요"
+          : net && net.transport === "p2p"
+          ? "P2P(WebRTC)로 직접 연결되어 있어요"
+          : net && net.transport === "both"
+          ? "P2P와 안전 릴레이가 모두 준비되어 있어요"
+          : "";
     }
   }
 
   function renderConnecting() {
+    const net = state.net;
     appEl.appendChild(
       el("section", { class: "sheet" }, [
         el("div", { class: "connecting-box" }, [
           el("div", { class: "spinner", "aria-hidden": "true" }),
           el("h2", { class: "sheet-title", style: "margin:0;", text: state.connectingMsg || "연결 중…" }),
           state.connectingCode ? el("span", { class: "code-pill", text: state.connectingCode }) : null,
-          el("p", { class: "muted", style: "margin:0;", text: "잠시만 기다려 주세요." }),
+          el("p", { class: "muted", style: "margin:0;", text: "잠시만 기다려 주세요. P2P가 안 되면 자동으로 안전 릴레이로 연결돼요." }),
         ]),
+        diagStepsEl(net && net.steps),
+        el("button", {
+          type: "button",
+          class: "btn btn-ghost btn-block",
+          text: "취소하고 돌아가기",
+          on: {
+            click: function () {
+              sfxTap();
+              goHome();
+            },
+          },
+        }),
       ])
     );
   }
@@ -2078,14 +2657,23 @@
     const net = state.net || {};
     const r = state.room;
     const code = net.code || (r && r.code) || "";
+    const autoText = net.autoReconnectTimer
+      ? "자동으로 다시 연결하는 중… (" + (net.autoReconnectCount || 1) + "/" + GUEST_AUTO_RECONNECT_MAX + ")"
+      : net.noAutoReconnect
+      ? "호스트가 방을 닫았어요."
+      : net.autoReconnectCount >= GUEST_AUTO_RECONNECT_MAX
+      ? "자동 재연결을 모두 시도했어요. 아래 [🔄 다시 연결]을 눌러 주세요."
+      : "";
     appEl.appendChild(
       el("section", { class: "sheet" }, [
         el("div", { class: "connecting-box" }, [
           el("div", { class: "lost-icon", text: "🔴" }),
           el("h2", { class: "sheet-title", style: "margin:0;", text: "호스트 연결 끊김" }),
           el("p", { class: "muted", style: "margin:0;", text: net.lostMessage || "호스트와의 연결이 끊겼어요." }),
+          autoText ? el("p", { class: "muted", style: "margin:0;", text: autoText }) : null,
           code ? el("span", { class: "code-pill", text: code }) : null,
         ]),
+        diagStepsEl(net.steps),
         el("ul", { class: "lost-list" }, [
           el("li", { text: "호스트(방을 만든 사람)가 화면을 닫거나 인터넷이 끊기면 방이 사라져요." }),
           el("li", { text: "호스트가 다시 방을 열었다면 [🔄 다시 연결]로 같은 방에 들어갈 수 있어요." }),
@@ -3327,7 +3915,8 @@
       return;
     }
     if (state.view === "connecting") {
-      cleanupNet();
+      if (state.net && state.net.role === "host") closeHostRoom(null);
+      else cleanupNet();
       state.view = "lobby";
       resetRoomLocal();
       render();
@@ -3397,25 +3986,93 @@
 
   btnHome.addEventListener("click", goHome);
 
-  document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible") resumeHostSignaling();
+  function onGuestBackOnline() {
     const net = state.net;
-    if (document.visibilityState === "visible" && net && net.role === "guest") {
-      net.lastPongAt = Date.now();
-      if (net.conn && net.conn.open) {
-        try { net.conn.send({ t: "ping", ts: Date.now() }); } catch (e) {}
+    if (!net || net.role !== "guest") return;
+    if (net.status === "host-lost" && !net.noAutoReconnect && net.code) {
+      // 앱으로 돌아오거나 인터넷이 복구되면 곧바로 다시 붙어 본다.
+      if (net.autoReconnectTimer) {
+        clearTimeout(net.autoReconnectTimer);
+        net.autoReconnectTimer = null;
       }
+      guestConnect(net.code, { reconnect: true });
+      return;
+    }
+    net.lastPongAt = Date.now();
+    if (net.conn && net.conn.open) {
+      try { net.conn.send({ t: "ping", ts: Date.now() }); } catch (e) {}
+    }
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") {
+      resumeHostSignaling();
+      onGuestBackOnline();
     }
   });
   window.addEventListener("pageshow", function () { resumeHostSignaling(); });
-  window.addEventListener("online", function () { resumeHostSignaling(); });
+  window.addEventListener("online", function () {
+    resumeHostSignaling();
+    onGuestBackOnline();
+  });
+  window.addEventListener("offline", function () {
+    const net = state.net;
+    if (net && net.role === "guest" && net.status === "connected") noteGuestNetIssue();
+  });
+
+  let swReg = null;
+  let swHadController = false;
+  let swReloading = false;
+  let swLastCheck = 0;
 
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
+    swHadController = !!navigator.serviceWorker.controller;
+    // 새 Service Worker가 바로 활성화되면(controllerchange) 알린다. 로비면 자동 새로고침, 게임 중이면 안내만.
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!swHadController) {
+        swHadController = true;
+        return;
+      }
+      if (swReloading) return;
+      swReloading = true;
+      if (state.view === "lobby") {
+        location.reload();
+        return;
+      }
+      showToast("새 버전이 준비됐어요. 게임을 마치고 한 번 새로고침해 주세요.");
+      setTimeout(function () { swReloading = false; }, 3000);
+    });
+
     const doRegister = function () {
-      navigator.serviceWorker.register("./sw.js").catch(function (err) {
-        console.warn("[bingo] service worker registration failed", err);
-      });
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .then(function (reg) {
+          swReg = reg;
+          if (reg.waiting) {
+            try { reg.waiting.postMessage({ type: "SKIP_WAITING" }); } catch (e) {}
+          }
+          reg.addEventListener("updatefound", function () {
+            const nw = reg.installing;
+            if (!nw) return;
+            nw.addEventListener("statechange", function () {
+              if (nw.state === "installed" && navigator.serviceWorker.controller) {
+                try { nw.postMessage({ type: "SKIP_WAITING" }); } catch (e) {}
+              }
+            });
+          });
+          // 앱으로 돌아올 때(10분에 한 번) 업데이트를 확인한다.
+          document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState !== "visible" || !swReg) return;
+            const now = Date.now();
+            if (now - swLastCheck < 10 * 60 * 1000) return;
+            swLastCheck = now;
+            swReg.update().catch(function () {});
+          });
+        })
+        .catch(function (err) {
+          console.warn("[bingo] service worker registration failed", err);
+        });
     };
     if (document.readyState === "complete") doRegister();
     else window.addEventListener("load", doRegister);
@@ -3450,7 +4107,28 @@
     getThemes: function () {
       return THEMES.map(function (t) { return { id: t.id, label: t.label, words: t.words.slice() }; });
     },
-    getState: function () { return { voice: state.voice, sound: state.sound, view: state.view }; },
+    getState: function () {
+      const n = state.net;
+      return {
+        voice: state.voice,
+        sound: state.sound,
+        view: state.view,
+        net: n
+          ? {
+              role: n.role,
+              status: n.status,
+              code: n.code,
+              transport: n.transport || "",
+              joined: !!n.joined,
+              relayReady: !!n.relayReady,
+              p2pReady: !!n.p2pReady,
+              relayRounds: n.relayRounds || 0,
+              autoReconnectCount: n.autoReconnectCount || 0,
+              steps: (n.steps || []).map(function (s) { return { key: s.key, state: s.state, detail: s.detail }; }),
+            }
+          : null,
+      };
+    },
   };
 
   init();
